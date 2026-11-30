@@ -13,8 +13,10 @@
     "windows": [
       {
         "title": "SmartReferral",
-        "width": 650,
-        "height": 600
+        "width": 780,
+        "height": 640,
+        "minWidth": 680,
+        "minHeight": 580
       }
     ],
     "security": {

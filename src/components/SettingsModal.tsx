@@ -1,46 +1,191 @@
-import { useState, useEffect } from "react";
-import { X } from "lucide-react";
+import { useState, useEffect, useRef } from "react";
+import {
+  X,
+  FileText,
+  Mail,
+  Info,
+  Eye,
+  EyeOff,
+  Plus,
+  Bold,
+  Italic,
+  Underline,
+  List,
+  Code,
+  RotateCcw,
+} from "lucide-react";
 import { BaseDirectory, readTextFile, writeTextFile, exists, mkdir } from "@tauri-apps/plugin-fs";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl as openBrowser } from "@tauri-apps/plugin-opener";
+import { invoke } from "@tauri-apps/api/core";
 
-interface SettingsModalProps {
-  onClose: () => void;
-}
+export type SettingsTab = "pdf" | "gmail" | "about";
 
 export interface AppSettings {
   font_name: string;
   font_size: number;
   font_color: string;
   signature_path: string;
+  gmail_user: string;
+  gmail_app_password: string;
+  email_subject: string;
   email_body: string;
+  preset_to: string[];
+  preset_cc: string[];
+  preset_bcc: string[];
 }
+
+export const DEFAULT_EMAIL_SUBJECT =
+  "Referral: {referred_to} - {form_type} - {patient_id} - {patient_name}";
+
+export const DEFAULT_HTML_EMAIL_BODY =
+  "<p>Dear Team,</p>" +
+  "<p>This child, <strong>{patient_name} - {patient_id}</strong>, has been referred to <strong>{referred_to}</strong> at <strong>{form_type}</strong>. Please find the attached medical report and referral form and forward to the appropriately assigned clinician.</p>" +
+  "<p>Kind regards,</p>";
+
+const LEGACY_DEFAULT_SUBJECTS = new Set([
+  "Referral: {patient_name}",
+  "Referral to {referred_to}: {patient_name}",
+  "Referral: {form_type} - {referred_to} - {patient_id} - {patient_name}",
+]);
+
+const LEGACY_DEFAULT_BODY =
+  "<p>Dear <strong>{referred_to}</strong> Team,</p>" +
+  "<p>Please find attached the <strong>{form_type}</strong> referral for <strong>{patient_name}</strong> (MRN: {patient_id}).</p>" +
+  "<p>Kind regards,<br><strong>{clinician}</strong></p>";
 
 export const defaultSettings: AppSettings = {
   font_name: "Helvetica",
   font_size: 15,
   font_color: "#000000",
   signature_path: "",
-  email_body: ""
+  gmail_user: "",
+  gmail_app_password: "",
+  email_subject: DEFAULT_EMAIL_SUBJECT,
+  email_body: DEFAULT_HTML_EMAIL_BODY,
+  preset_to: [],
+  preset_cc: [],
+  preset_bcc: [],
 };
 
-export function SettingsModal({ onClose }: SettingsModalProps) {
-  const [settings, setSettings] = useState<AppSettings>(defaultSettings);
+const HTML_TAG_RE =
+  /<\/?(?:p|br|div|span|strong|b|em|i|u|ul|ol|li|table|tr|td|th|h[1-6]|a|blockquote|hr)\b/i;
+
+function ensureHtmlBody(raw: unknown): string {
+  if (typeof raw !== "string" || !raw.trim() || raw === LEGACY_DEFAULT_BODY) {
+    return DEFAULT_HTML_EMAIL_BODY;
+  }
+  if (HTML_TAG_RE.test(raw)) {
+    return raw;
+  }
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/\n/g, "<br>");
+}
+
+export async function loadSavedSettings(): Promise<AppSettings> {
+  try {
+    const hasSettings = await exists("settings.json", { baseDir: BaseDirectory.AppData });
+    if (hasSettings) {
+      const data = await readTextFile("settings.json", { baseDir: BaseDirectory.AppData });
+      const parsed = JSON.parse(data);
+      const savedSubject =
+        typeof parsed.email_subject === "string" &&
+        parsed.email_subject.trim() &&
+        !LEGACY_DEFAULT_SUBJECTS.has(parsed.email_subject.trim())
+          ? parsed.email_subject
+          : DEFAULT_EMAIL_SUBJECT;
+
+      return {
+        ...defaultSettings,
+        ...parsed,
+        email_subject: savedSubject,
+        email_body: ensureHtmlBody(parsed.email_body),
+        preset_to: Array.isArray(parsed.preset_to) ? parsed.preset_to : [],
+        preset_cc: Array.isArray(parsed.preset_cc) ? parsed.preset_cc : [],
+        preset_bcc: Array.isArray(parsed.preset_bcc) ? parsed.preset_bcc : [],
+      };
+    }
+  } catch (err) {
+    console.error("Failed to load settings", err);
+  }
+  return defaultSettings;
+}
+
+interface SettingsModalProps {
+  initialSettings: AppSettings;
+  initialTab?: SettingsTab;
+  onClose: () => void;
+  onSaved: (updated: AppSettings) => void;
+}
+
+const isValidEmail = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+
+type PresetKey = "preset_to" | "preset_cc" | "preset_bcc";
+
+const TEMPLATE_VARIABLES = [
+  "{patient_name}",
+  "{patient_id}",
+  "{referred_to}",
+  "{clinician}",
+  "{form_type}",
+];
+
+export function SettingsModal({
+  initialSettings,
+  initialTab = "pdf",
+  onClose,
+  onSaved,
+}: SettingsModalProps) {
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+  const [settings, setSettings] = useState<AppSettings>(initialSettings);
+  const [showPassword, setShowPassword] = useState(false);
+  const [rawHtmlMode, setRawHtmlMode] = useState(false);
+  const editorRef = useRef<HTMLDivElement>(null);
+
+  const [draftEmails, setDraftEmails] = useState<Record<PresetKey, string>>({
+    preset_to: "",
+    preset_cc: "",
+    preset_bcc: "",
+  });
+  const [emailInputError, setEmailInputError] = useState<string | null>(null);
+  const [testingSmtp, setTestingSmtp] = useState(false);
+  const [smtpFeedback, setSmtpFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateMsg, setUpdateMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    loadSettings();
-  }, []);
-
-  const loadSettings = async () => {
-    try {
-      const hasSettings = await exists("settings.json", { baseDir: BaseDirectory.AppData });
-      if (hasSettings) {
-        const data = await readTextFile("settings.json", { baseDir: BaseDirectory.AppData });
-        setSettings({ ...defaultSettings, ...JSON.parse(data) });
+    if (activeTab === "gmail" && !rawHtmlMode && editorRef.current) {
+      if (editorRef.current.innerHTML !== settings.email_body) {
+        editorRef.current.innerHTML = settings.email_body;
       }
-    } catch (err) {
-      console.error("Failed to load settings", err);
+    }
+  }, [activeTab, rawHtmlMode]);
+
+  const execEditorCommand = (cmd: string, value?: string) => {
+    if (rawHtmlMode || !editorRef.current) return;
+    editorRef.current.focus();
+    document.execCommand(cmd, false, value);
+    setSettings((prev) => ({
+      ...prev,
+      email_body: editorRef.current?.innerHTML || prev.email_body,
+    }));
+  };
+
+  const insertVariableIntoBody = (variable: string) => {
+    if (rawHtmlMode) {
+      setSettings((prev) => ({ ...prev, email_body: `${prev.email_body}${variable}` }));
+      return;
+    }
+    if (editorRef.current) {
+      editorRef.current.focus();
+      document.execCommand("insertText", false, variable);
+      setSettings((prev) => ({
+        ...prev,
+        email_body: editorRef.current?.innerHTML || prev.email_body,
+      }));
     }
   };
 
@@ -50,10 +195,12 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
       if (!appDataExists) {
         await mkdir("", { baseDir: BaseDirectory.AppData, recursive: true });
       }
-      await writeTextFile("settings.json", JSON.stringify(settings, null, 2), { baseDir: BaseDirectory.AppData });
+      await writeTextFile("settings.json", JSON.stringify(settings, null, 2), {
+        baseDir: BaseDirectory.AppData,
+      });
+      onSaved(settings);
       onClose();
     } catch (err: any) {
-      console.error("Failed to save settings", err);
       alert("Failed to save settings: " + (err.message || String(err)));
     }
   };
@@ -62,139 +209,613 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
     try {
       const selected = await openDialog({
         multiple: false,
-        filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg"] }]
+        filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg"] }],
       });
-      if (selected && typeof selected === 'string') {
-        setSettings(prev => ({ ...prev, signature_path: selected }));
+      if (selected && typeof selected === "string") {
+        setSettings((prev) => ({ ...prev, signature_path: selected }));
       }
     } catch (err) {
       console.error(err);
+    }
+  };
+
+  const addPresetEmail = (key: PresetKey) => {
+    const raw = draftEmails[key].trim();
+    if (!raw) return;
+
+    const candidates = raw
+      .split(/[,;\s]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+
+    const invalid = candidates.find((c) => !isValidEmail(c));
+    if (invalid) {
+      setEmailInputError(`Invalid email format: "${invalid}"`);
+      return;
+    }
+
+    setEmailInputError(null);
+    setSettings((prev) => {
+      const merged = Array.from(new Set([...prev[key], ...candidates]));
+      return { ...prev, [key]: merged };
+    });
+    setDraftEmails((prev) => ({ ...prev, [key]: "" }));
+  };
+
+  const removePresetEmail = (key: PresetKey, email: string) => {
+    setSettings((prev) => ({
+      ...prev,
+      [key]: prev[key].filter((item) => item !== email),
+    }));
+  };
+
+  const handleTestGmail = async () => {
+    setSmtpFeedback(null);
+    setTestingSmtp(true);
+    try {
+      const msg = await invoke<string>("test_gmail_connection", {
+        gmailUser: settings.gmail_user,
+        gmailAppPassword: settings.gmail_app_password,
+      });
+      setSmtpFeedback({ ok: true, msg });
+    } catch (err: any) {
+      setSmtpFeedback({ ok: false, msg: String(err) });
+    } finally {
+      setTestingSmtp(false);
     }
   };
 
   const checkForUpdates = async () => {
     try {
       setCheckingUpdate(true);
-      const response = await fetch("https://api.github.com/repos/RhythmicDias/SmartReferral/releases/latest");
+      setUpdateMsg(null);
+      const response = await fetch(
+        "https://api.github.com/repos/RhythmicDias/SmartReferral/releases/latest"
+      );
       if (!response.ok) {
         throw new Error("Failed to fetch latest release.");
       }
       const data = await response.json();
       const latestVersion = data.tag_name;
-      const currentVersion = "v0.1.0"; // Update this when releasing new versions
-      
+      const currentVersion = "v1.0.61";
+
       if (latestVersion && latestVersion !== currentVersion) {
-        if (window.confirm(`A new version (${latestVersion}) is available! You are currently on ${currentVersion}.\n\nWould you like to open GitHub to download it?`)) {
+        if (
+          window.confirm(
+            `A new version (${latestVersion}) is available! Current: ${currentVersion}.\n\nOpen GitHub to download?`
+          )
+        ) {
           await openBrowser(data.html_url);
         }
       } else {
-        alert(`You are up to date! Current version: ${currentVersion}`);
+        setUpdateMsg(`Up to date (${currentVersion}).`);
       }
-    } catch (err) {
-      console.error(err);
-      alert("Could not check for updates. Please check your internet connection or the repository visibility.");
+    } catch {
+      setUpdateMsg("Could not check for updates. Verify internet connection or repository access.");
     } finally {
       setCheckingUpdate(false);
     }
   };
 
+  const renderPresetList = (label: string, key: PresetKey, placeholder: string) => (
+    <div className="field-item" key={key}>
+      <label className="micro-label">{label}</label>
+      <div className="chip-editor">
+        <div className="chip-input-row">
+          <input
+            className="settings-input"
+            type="email"
+            placeholder={placeholder}
+            value={draftEmails[key]}
+            onChange={(e) => setDraftEmails((prev) => ({ ...prev, [key]: e.target.value }))}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                addPresetEmail(key);
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() => addPresetEmail(key)}
+          >
+            <Plus size={13} /> Add
+          </button>
+        </div>
+        {settings[key].length > 0 && (
+          <div className="chip-list">
+            {settings[key].map((email) => (
+              <span key={email} className="email-chip">
+                {email}
+                <button
+                  type="button"
+                  className="chip-remove"
+                  onClick={() => removePresetEmail(key, email)}
+                  title="Remove email"
+                >
+                  <X size={12} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
   return (
-    <div className="modal-overlay">
-      <div className="modal-content">
+    <div className="modal-overlay" onMouseDown={onClose}>
+      <div className="modal-content" onMouseDown={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2>Settings</h2>
-          <button className="modal-close" onClick={onClose}><X size={20} /></button>
+          <button type="button" className="modal-close" onClick={onClose}>
+            <X size={18} />
+          </button>
         </div>
-        
-        <div className="modal-body" style={{ gap: "1rem", padding: "1rem 1.5rem" }}>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "1rem" }}>
-            <div className="form-group">
-              <label>Font Family</label>
-              <select 
-                value={settings.font_name} 
-                onChange={e => setSettings(prev => ({ ...prev, font_name: e.target.value }))}
+
+        <div className="modal-tabs">
+          <button
+            type="button"
+            className={`modal-tab ${activeTab === "pdf" ? "active" : ""}`}
+            onClick={() => setActiveTab("pdf")}
+          >
+            <FileText size={14} /> Document &amp; PDF
+          </button>
+          <button
+            type="button"
+            className={`modal-tab ${activeTab === "gmail" ? "active" : ""}`}
+            onClick={() => setActiveTab("gmail")}
+          >
+            <Mail size={14} /> Gmail Integration
+          </button>
+          <button
+            type="button"
+            className={`modal-tab ${activeTab === "about" ? "active" : ""}`}
+            onClick={() => setActiveTab("about")}
+          >
+            <Info size={14} /> Updates &amp; About
+          </button>
+        </div>
+
+        <div className="modal-body">
+          {activeTab === "pdf" && (
+            <div className="settings-section">
+              <div className="settings-section-title">PDF Typography</div>
+              <div className="settings-row-3">
+                <div className="field-item">
+                  <label className="micro-label">Font Family</label>
+                  <select
+                    className="settings-select"
+                    value={settings.font_name}
+                    onChange={(e) =>
+                      setSettings((prev) => ({ ...prev, font_name: e.target.value }))
+                    }
+                  >
+                    <optgroup label="Modern Sans-Serif">
+                      <option value="Helvetica">Helvetica</option>
+                      <option value="Calibri">Calibri</option>
+                      <option value="Segoe UI">Segoe UI</option>
+                      <option value="Arial">Arial</option>
+                      <option value="Verdana">Verdana</option>
+                      <option value="Tahoma">Tahoma</option>
+                      <option value="Trebuchet MS">Trebuchet MS</option>
+                      <option value="Corbel">Corbel</option>
+                      <option value="Candara">Candara</option>
+                    </optgroup>
+                    <optgroup label="Classic & Editorial Serif">
+                      <option value="Times-Roman">Times New Roman</option>
+                      <option value="Georgia">Georgia</option>
+                      <option value="Garamond">Garamond</option>
+                      <option value="Palatino Linotype">Palatino Linotype</option>
+                    </optgroup>
+                  </select>
+                </div>
+
+                <div className="field-item">
+                  <label className="micro-label">Font Size (pt)</label>
+                  <input
+                    className="settings-input"
+                    type="number"
+                    min={8}
+                    max={28}
+                    value={settings.font_size}
+                    onChange={(e) =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        font_size: parseInt(e.target.value, 10) || 15,
+                      }))
+                    }
+                  />
+                </div>
+
+                <div className="field-item">
+                  <label className="micro-label">Font Color</label>
+                  <input
+                    type="color"
+                    value={settings.font_color}
+                    onChange={(e) =>
+                      setSettings((prev) => ({ ...prev, font_color: e.target.value }))
+                    }
+                    style={{
+                      height: "31px",
+                      width: "100%",
+                      border: "1px solid var(--border-color)",
+                      borderRadius: "7px",
+                      padding: "2px",
+                      background: "#ffffff",
+                      cursor: "pointer",
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div
+                style={{
+                  background: "var(--bg-well)",
+                  border: "1px solid var(--border-subtle)",
+                  borderRadius: "7px",
+                  padding: "7px 10px",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "8px",
+                }}
               >
-                <option value="Helvetica">Helvetica</option>
-                <option value="Courier">Courier</option>
-                <option value="Times-Roman">Times-Roman</option>
-              </select>
-            </div>
-            
-            <div className="form-group">
-              <label>Font Size</label>
-              <input 
-                type="number" 
-                value={settings.font_size} 
-                onChange={e => setSettings(prev => ({ ...prev, font_size: parseInt(e.target.value) || 15 }))} 
-              />
-            </div>
+                <span className="micro-label">Preview</span>
+                <span
+                  style={{
+                    fontFamily:
+                      settings.font_name === "Times-Roman"
+                        ? '"Times New Roman", Times, serif'
+                        : `"${settings.font_name}", sans-serif`,
+                    fontSize: `${Math.min(Math.max(settings.font_size, 10), 20)}px`,
+                    color: settings.font_color,
+                    lineHeight: 1.25,
+                  }}
+                >
+                  Pediatric Neurology Referral &mdash; MRN-88412
+                </span>
+              </div>
 
-            <div className="form-group">
-              <label>Font Color</label>
-              <input 
-                type="color" 
-                value={settings.font_color} 
-                onChange={e => setSettings(prev => ({ ...prev, font_color: e.target.value }))} 
-                style={{ padding: 0, height: "36px", width: "50px" }}
-              />
+              <div className="settings-section-title" style={{ marginTop: "6px" }}>
+                Clinician Signature (External Referrals)
+              </div>
+              <div className="field-item">
+                <label className="micro-label">Signature Image (PNG / JPG)</label>
+                <div style={{ display: "flex", gap: "6px" }}>
+                  <input
+                    className="settings-input"
+                    type="text"
+                    readOnly
+                    value={settings.signature_path}
+                    placeholder="No signature selected..."
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    style={{ height: "31px" }}
+                    onClick={handleBrowseSignature}
+                  >
+                    Browse
+                  </button>
+                  {settings.signature_path && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ height: "31px" }}
+                      onClick={() => setSettings((prev) => ({ ...prev, signature_path: "" }))}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
-          </div>
+          )}
 
-          <div className="form-group">
-            <label>Signature Image</label>
-            <div style={{ display: "flex", gap: "0.5rem" }}>
-              <input 
-                type="text" 
-                readOnly 
-                value={settings.signature_path} 
-                placeholder="No signature selected..." 
-                style={{ flex: 1 }}
-              />
-              <button className="btn btn-primary" onClick={handleBrowseSignature}>Browse</button>
+          {activeTab === "gmail" && (
+            <>
+              <div className="settings-section">
+                <div className="settings-section-title">Gmail Account (SMTP)</div>
+                <div className="settings-row-2">
+                  <div className="field-item">
+                    <label className="micro-label">Sender Gmail ID</label>
+                    <input
+                      className="settings-input"
+                      type="email"
+                      placeholder="doctor@gmail.com"
+                      value={settings.gmail_user}
+                      onChange={(e) =>
+                        setSettings((prev) => ({ ...prev, gmail_user: e.target.value }))
+                      }
+                    />
+                  </div>
+                  <div className="field-item">
+                    <label className="micro-label">Google App Password</label>
+                    <div className="password-wrap">
+                      <input
+                        className="settings-input"
+                        type={showPassword ? "text" : "password"}
+                        placeholder="16-character App Password"
+                        value={settings.gmail_app_password}
+                        onChange={(e) =>
+                          setSettings((prev) => ({
+                            ...prev,
+                            gmail_app_password: e.target.value,
+                          }))
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="password-eye"
+                        onClick={() => setShowPassword((s) => !s)}
+                        title={showPassword ? "Hide password" : "Show password"}
+                      >
+                        {showPassword ? <EyeOff size={14} /> : <Eye size={14} />}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "8px",
+                  }}
+                >
+                  <span className="helper-text">
+                    Requires 2-Step Verification &amp; a{" "}
+                    <button
+                      type="button"
+                      className="inline-link"
+                      onClick={() => openBrowser("https://myaccount.google.com/apppasswords")}
+                    >
+                      Google App Password
+                    </button>
+                    .
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={handleTestGmail}
+                    disabled={testingSmtp}
+                  >
+                    {testingSmtp ? "Testing..." : "Test Connection"}
+                  </button>
+                </div>
+                {smtpFeedback && (
+                  <div
+                    className="helper-text"
+                    style={{
+                      padding: "6px 8px",
+                      borderRadius: "6px",
+                      background: smtpFeedback.ok ? "#09090b" : "#f1f5f9",
+                      color: smtpFeedback.ok ? "#ffffff" : "#0f172a",
+                      border: smtpFeedback.ok ? "none" : "1px solid #64748b",
+                    }}
+                  >
+                    {smtpFeedback.msg}
+                  </div>
+                )}
+              </div>
+
+              <div className="settings-section">
+                <div className="settings-section-title">Prefilled Recipient Lists</div>
+                {emailInputError && (
+                  <div className="helper-text" style={{ color: "#0f172a", fontWeight: 600 }}>
+                    {emailInputError}
+                  </div>
+                )}
+                {renderPresetList("To Recipients", "preset_to", "Add To email (e.g. intake@clinic.ae)")}
+                {renderPresetList("CC Recipients", "preset_cc", "Add CC email (e.g. nursing@neuropedia.ae)")}
+                {renderPresetList("BCC Recipients", "preset_bcc", "Add BCC email (e.g. archive@neuropedia.ae)")}
+              </div>
+
+              <div className="settings-section">
+                <div className="settings-section-title">Rich HTML Email Templates</div>
+                <div className="field-item">
+                  <label className="micro-label">Subject Template</label>
+                  <input
+                    className="settings-input"
+                    type="text"
+                    value={settings.email_subject}
+                    placeholder={DEFAULT_EMAIL_SUBJECT}
+                    onChange={(e) =>
+                      setSettings((prev) => ({ ...prev, email_subject: e.target.value }))
+                    }
+                  />
+                </div>
+
+                <div className="field-item">
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                    }}
+                  >
+                    <label className="micro-label">Rich HTML Email Body Template</label>
+                    <button
+                      type="button"
+                      className="popover-link-btn"
+                      style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}
+                      onClick={() => {
+                        setSettings((prev) => ({
+                          ...prev,
+                          email_body: DEFAULT_HTML_EMAIL_BODY,
+                        }));
+                        if (editorRef.current) {
+                          editorRef.current.innerHTML = DEFAULT_HTML_EMAIL_BODY;
+                        }
+                      }}
+                      title="Restore standard default email body template"
+                    >
+                      <RotateCcw size={11} /> Reset Template
+                    </button>
+                  </div>
+                  <div className="rich-editor-shell">
+                    <div className="rich-toolbar">
+                      <div style={{ display: "flex", alignItems: "center", gap: "3px" }}>
+                        <button
+                          type="button"
+                          className="toolbar-btn"
+                          disabled={rawHtmlMode}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            execEditorCommand("bold");
+                          }}
+                          title="Bold"
+                        >
+                          <Bold size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="toolbar-btn"
+                          disabled={rawHtmlMode}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            execEditorCommand("italic");
+                          }}
+                          title="Italic"
+                        >
+                          <Italic size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="toolbar-btn"
+                          disabled={rawHtmlMode}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            execEditorCommand("underline");
+                          }}
+                          title="Underline"
+                        >
+                          <Underline size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="toolbar-btn"
+                          disabled={rawHtmlMode}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            execEditorCommand("insertUnorderedList");
+                          }}
+                          title="Bullet List"
+                        >
+                          <List size={13} />
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        className={`toolbar-btn code-toggle ${rawHtmlMode ? "active" : ""}`}
+                        onClick={() => setRawHtmlMode((m) => !m)}
+                        title="Toggle Raw HTML Source vs Visual Editor"
+                      >
+                        <Code size={12} /> {rawHtmlMode ? "Visual" : "HTML"}
+                      </button>
+                    </div>
+
+                    {rawHtmlMode ? (
+                      <textarea
+                        className="rich-raw-textarea"
+                        value={settings.email_body}
+                        onChange={(e) =>
+                          setSettings((prev) => ({ ...prev, email_body: e.target.value }))
+                        }
+                        placeholder="<p>Dear <strong>{referred_to}</strong> Team,</p>..."
+                      />
+                    ) : (
+                      <div
+                        ref={editorRef}
+                        className="rich-editable"
+                        contentEditable
+                        suppressContentEditableWarning
+                        onInput={(e) => {
+                          const html = e.currentTarget.innerHTML;
+                          setSettings((prev) => ({ ...prev, email_body: html }));
+                        }}
+                      />
+                    )}
+
+                    <div className="var-bar">
+                      <span className="helper-text" style={{ marginRight: "2px" }}>
+                        Insert variable:
+                      </span>
+                      {TEMPLATE_VARIABLES.map((v) => (
+                        <button
+                          key={v}
+                          type="button"
+                          className="var-chip-btn"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            insertVariableIntoBody(v);
+                          }}
+                        >
+                          {v}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+
+          {activeTab === "about" && (
+            <div className="settings-section" style={{ gap: "12px" }}>
+              <div className="settings-section-title">Application Info</div>
+              <div
+                style={{
+                  background: "var(--bg-well)",
+                  border: "1px solid var(--border-subtle)",
+                  borderRadius: "8px",
+                  padding: "12px",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "6px",
+                }}
+              >
+                <div style={{ fontWeight: 700, fontSize: "0.9rem" }}>SmartReferral v1.0.61</div>
+                <div className="helper-text">
+                  Standalone clinical referral generator &amp; EMR PDF merger for Neuropedia.
+                </div>
+                <div className="helper-text">
+                  &copy; {new Date().getFullYear()} Neuropedia &middot; Developed by{" "}
+                  <button
+                    type="button"
+                    className="inline-link"
+                    onClick={() => openBrowser("https://github.com/RhythmicDias")}
+                  >
+                    Stephen Dias
+                  </button>
+                </div>
+              </div>
+
+              <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={checkForUpdates}
+                  disabled={checkingUpdate}
+                >
+                  {checkingUpdate ? "Checking..." : "Check for Updates"}
+                </button>
+                {updateMsg && <span className="helper-text">{updateMsg}</span>}
+              </div>
             </div>
-          </div>
-
-          <div className="form-group">
-            <label>Email Body Template</label>
-            <textarea 
-              value={settings.email_body} 
-              onChange={e => setSettings(prev => ({ ...prev, email_body: e.target.value }))} 
-              placeholder="Enter default email body text..."
-              style={{ minHeight: "80px" }}
-            />
-          </div>
+          )}
         </div>
 
-        <div className="modal-footer" style={{ padding: "1rem 1.5rem", display: "flex", flexDirection: "column", gap: "1rem" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", width: "100%" }}>
-            <button className="btn btn-warning" onClick={checkForUpdates} disabled={checkingUpdate}>
-              {checkingUpdate ? "Checking..." : "Check for Updates"}
-            </button>
-            <div style={{ display: "flex", gap: "1rem" }}>
-              <button className="btn glass-panel" onClick={onClose}>Cancel</button>
-              <button className="btn btn-primary" onClick={saveSettings}>Save Settings</button>
-            </div>
-          </div>
-          <div style={{ 
-            textAlign: "center", 
-            fontSize: "0.75rem", 
-            color: "var(--text-color-muted)", 
-            borderTop: "1px solid var(--border-color)", 
-            paddingTop: "0.75rem",
-            width: "100%"
-          }}>
-            SmartReferral v0.1.0 &copy; {new Date().getFullYear()} Neuropedia. Developed by{" "}
-            <a 
-              href="#" 
-              onClick={(e) => {
-                e.preventDefault();
-                openBrowser("https://github.com/RhythmicDias");
-              }}
-              style={{ color: "var(--primary-color)", textDecoration: "none" }}
-            >
-              Stephen Dias
-            </a>.
-          </div>
+        <div className="modal-footer">
+          <button type="button" className="btn btn-outline btn-sm" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="btn btn-black btn-sm" onClick={saveSettings}>
+            Save Settings
+          </button>
         </div>
       </div>
     </div>

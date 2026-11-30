@@ -1,5 +1,5 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import { Upload, FileText } from "lucide-react";
+import { FileText } from "lucide-react";
 import { FormData } from "../App";
 import { extractInfoFromReport } from "../lib/pdfExtractor";
 
@@ -7,19 +7,22 @@ interface UploadSectionProps {
   medicalReportPath: string | null;
   setMedicalReportPath: (path: string | null) => void;
   onDataExtracted: (data: Partial<FormData>) => void;
+  onNotify: (message: string, isError?: boolean) => void;
 }
 
-export function UploadSection({ medicalReportPath, setMedicalReportPath, onDataExtracted }: UploadSectionProps) {
+export function UploadSection({
+  medicalReportPath,
+  setMedicalReportPath,
+  onDataExtracted,
+  onNotify,
+}: UploadSectionProps) {
   const handleBrowse = async () => {
     try {
       const selected = await open({
         multiple: false,
-        filters: [{
-          name: "PDF Files",
-          extensions: ["pdf"]
-        }]
+        filters: [{ name: "PDF Files", extensions: ["pdf"] }],
       });
-      if (selected && typeof selected === 'string') {
+      if (selected && typeof selected === "string") {
         setMedicalReportPath(selected);
       }
     } catch (err) {
@@ -32,32 +35,31 @@ export function UploadSection({ medicalReportPath, setMedicalReportPath, onDataE
     try {
       const extracted = await extractInfoFromReport(medicalReportPath);
       onDataExtracted(extracted);
-      alert("Extraction Complete! Information has been extracted from the report.");
+      onNotify("Extracted patient details from EMR report.");
     } catch (err: any) {
-      console.error(err);
-      alert("Extraction Error: " + (err.message || String(err)));
+      onNotify("Extraction Error: " + (err.message || String(err)), true);
     }
   };
 
+  const fileName = medicalReportPath ? medicalReportPath.split(/[\\/]/).pop() : null;
+
   return (
-    <div className="glass-panel">
-      <h2>Upload Medical Report</h2>
-      <div className="file-upload-wrapper">
-        <div className="file-input-display">
-          {medicalReportPath ? medicalReportPath.split(/[\\/]/).pop() : "No medical report selected..."}
-        </div>
-        <button className="btn btn-primary" onClick={handleBrowse}>
-          <Upload size={16} /> Browse
-        </button>
-        <button 
-          className="btn glass-panel" 
-          onClick={handleExtract}
-          disabled={!medicalReportPath}
-          style={{ color: medicalReportPath ? "var(--text-color)" : "inherit" }}
-        >
-          <FileText size={16} /> Extract Info
-        </button>
-      </div>
+    <div className="emr-capsule" title={medicalReportPath || "Upload EMR PDF Report"}>
+      <FileText size={13} style={{ color: "#94a3b8", flexShrink: 0 }} />
+      <span className={`emr-filename ${fileName ? "" : "empty"}`}>
+        {fileName || "No EMR PDF"}
+      </span>
+      <button type="button" className="capsule-btn" onClick={handleBrowse}>
+        Browse
+      </button>
+      <button
+        type="button"
+        className="capsule-btn"
+        onClick={handleExtract}
+        disabled={!medicalReportPath}
+      >
+        Extract
+      </button>
     </div>
   );
 }

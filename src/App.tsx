@@ -1,14 +1,21 @@
-import { useState } from "react";
-import "./App.css"; // Original Vite styles
-import "./index.css"; // Our new design system
+import { useState, useEffect } from "react";
+import "./index.css";
 import { UploadSection } from "./components/UploadSection";
 import { ReferralForm } from "./components/ReferralForm";
-import { SettingsModal, defaultSettings } from "./components/SettingsModal";
-import { Settings } from "lucide-react";
+import { RecipientBar, RecipientField } from "./components/RecipientBar";
+import {
+  SettingsModal,
+  AppSettings,
+  SettingsTab,
+  defaultSettings,
+  DEFAULT_EMAIL_SUBJECT,
+  DEFAULT_HTML_EMAIL_BODY,
+  loadSavedSettings,
+} from "./components/SettingsModal";
+import { Brain, Settings, Mail, RotateCcw, X } from "lucide-react";
 import { generateReferralPdf } from "./lib/pdfGenerator";
-import { BaseDirectory, readTextFile, exists } from "@tauri-apps/plugin-fs";
+import { invoke } from "@tauri-apps/api/core";
 
-// Types
 export type FormType = "NPD" | "CDC" | "External";
 
 export type FormData = {
@@ -22,7 +29,7 @@ export type FormData = {
   diagnosis: string;
   clinical_info: string;
   investigations: string;
-  
+
   // External
   nationality: string;
   age: string;
@@ -34,105 +41,360 @@ export type FormData = {
 };
 
 const initialFormData: FormData = {
-  patient_name: "", age_sex: "", dob: "", patient_id: "",
-  contact_no: "", clinician: "", reason: "", diagnosis: "",
-  clinical_info: "", investigations: "", nationality: "",
-  age: "", gender: "", visit_date: "", insurance: "",
-  contact_email: "", referral_to: ""
+  patient_name: "",
+  age_sex: "",
+  dob: "",
+  patient_id: "",
+  contact_no: "",
+  clinician: "",
+  reason: "",
+  diagnosis: "",
+  clinical_info: "",
+  investigations: "",
+  nationality: "",
+  age: "",
+  gender: "",
+  visit_date: "",
+  insurance: "",
+  contact_email: "",
+  referral_to: "",
 };
 
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function interpolateTemplate(
+  template: string,
+  formData: FormData,
+  formType: FormType,
+  referredTo: string,
+  asHtml = false
+): string {
+  const wrap = (val: string) => (asHtml ? escapeHtml(val) : val);
+  const resolvedReferredTo = (referredTo.trim() || formData.referral_to.trim())
+    .replace(/\s*[\r\n]+\s*/g, ", ");
+
+  return template
+    .replace(/\{patient_name\}/gi, wrap(formData.patient_name || "Patient"))
+    .replace(/\{patient_id\}/gi, wrap(formData.patient_id || "N/A"))
+    .replace(/\{clinician\}/gi, wrap(formData.clinician || ""))
+    .replace(/\{form_type\}/gi, wrap(formType))
+    .replace(/\{referred_to\}/gi, wrap(resolvedReferredTo));
+}
+
 function App() {
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settings, setSettings] = useState<AppSettings>(defaultSettings);
+  const [settingsModalTab, setSettingsModalTab] = useState<SettingsTab | null>(null);
   const [formType, setFormType] = useState<FormType>("NPD");
   const [medicalReportPath, setMedicalReportPath] = useState<string | null>(null);
   const [formData, setFormData] = useState<FormData>(initialFormData);
-  
+  const [extractedFields, setExtractedFields] = useState<
+    Partial<Record<keyof FormData, boolean>>
+  >({});
+
+  const [selectedRecipients, setSelectedRecipients] = useState<
+    Record<RecipientField, string[]>
+  >({
+    to: [],
+    cc: [],
+    bcc: [],
+  });
+  const [referredTo, setReferredTo] = useState("");
+  const [attachMerged, setAttachMerged] = useState(false);
+  const [sendingEmail, setSendingEmail] = useState(false);
+  const [status, setStatus] = useState<{ msg: string; isError: boolean } | null>(null);
+
+  useEffect(() => {
+    loadSavedSettings().then((loaded) => {
+      setSettings(loaded);
+    });
+  }, []);
+
+  const notify = (msg: string, isError = false) => {
+    setStatus({ msg, isError });
+  };
+
+  const handleReportSelected = (path: string | null) => {
+    setMedicalReportPath(path);
+    setAttachMerged(Boolean(path));
+  };
+
   const handleDataExtracted = (data: Partial<FormData>) => {
-    setFormData(prev => ({ ...prev, ...data }));
+    setFormData((prev) => ({ ...prev, ...data }));
+    setExtractedFields((prev) => {
+      const next = { ...prev };
+      for (const [key, val] of Object.entries(data)) {
+        if (typeof val === "string" && val.trim().length > 0) {
+          next[key as keyof FormData] = true;
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleSettingsSaved = (updated: AppSettings) => {
+    setSettings(updated);
+    setSelectedRecipients((prev) => ({
+      to: prev.to.filter((e) => updated.preset_to.includes(e)),
+      cc: prev.cc.filter((e) => updated.preset_cc.includes(e)),
+      bcc: prev.bcc.filter((e) => updated.preset_bcc.includes(e)),
+    }));
+    notify("Settings saved.");
+  };
+
+  const handleToggleEmail = (field: RecipientField, email: string) => {
+    setSelectedRecipients((prev) => {
+      const existsInList = prev[field].includes(email);
+      return {
+        ...prev,
+        [field]: existsInList
+          ? prev[field].filter((item) => item !== email)
+          : [...prev[field], email],
+      };
+    });
+  };
+
+  const handleSetAllEmails = (field: RecipientField, emails: string[]) => {
+    setSelectedRecipients((prev) => ({ ...prev, [field]: emails }));
   };
 
   const handleGenerate = async (merge = false) => {
+    if (!formData.patient_name.trim()) {
+      notify("Patient Name is required before generating a referral.", true);
+      return;
+    }
+    if (merge && !medicalReportPath) {
+      notify("Select an EMR PDF report first to merge.", true);
+      return;
+    }
+
     try {
-      // Load settings to pass to generator
-      let settings = defaultSettings;
-      const hasSettings = await exists("settings.json", { baseDir: BaseDirectory.AppData });
-      if (hasSettings) {
-        const data = await readTextFile("settings.json", { baseDir: BaseDirectory.AppData });
-        settings = { ...defaultSettings, ...JSON.parse(data) };
-      }
-
-      if (!formData.patient_name) {
-        alert("Input Required: Patient Name cannot be empty.");
-        return;
-      }
-
-      const outPath = await generateReferralPdf(formType, formData, settings, medicalReportPath, merge);
-      alert(`Referral form created successfully!\nSaved to: ${outPath}`);
+      const outPath = await generateReferralPdf(
+        formType,
+        formData,
+        settings,
+        medicalReportPath,
+        merge
+      );
+      notify(`Saved PDF: ${outPath}`);
     } catch (err) {
-      alert("PDF Generation Error: " + String(err));
+      notify("PDF Generation Error: " + String(err), true);
+    }
+  };
+
+  const handleSendReferralEmail = async () => {
+    if (!formData.patient_name.trim()) {
+      notify("Patient Name is required before sending a referral email.", true);
+      return;
+    }
+
+    if (!settings.gmail_user.trim() || !settings.gmail_app_password.trim()) {
+      notify("Configure your Gmail ID and App Password in Settings → Gmail Integration.", true);
+      setSettingsModalTab("gmail");
+      return;
+    }
+
+    const totalRecipients =
+      selectedRecipients.to.length +
+      selectedRecipients.cc.length +
+      selectedRecipients.bcc.length;
+
+    if (totalRecipients === 0) {
+      notify("Select at least one recipient using the To, CC, or BCC buttons.", true);
+      return;
+    }
+
+    const shouldMerge = attachMerged && Boolean(medicalReportPath);
+
+    try {
+      setSendingEmail(true);
+      setStatus({ msg: "Generating PDF and sending email via Gmail...", isError: false });
+
+      const pdfPath = await generateReferralPdf(
+        formType,
+        formData,
+        settings,
+        medicalReportPath,
+        shouldMerge
+      );
+
+      const subject = interpolateTemplate(
+        settings.email_subject || DEFAULT_EMAIL_SUBJECT,
+        formData,
+        formType,
+        referredTo,
+        false
+      );
+      const body = interpolateTemplate(
+        settings.email_body || DEFAULT_HTML_EMAIL_BODY,
+        formData,
+        formType,
+        referredTo,
+        true
+      );
+
+      const responseMsg = await invoke<string>("send_referral_email", {
+        payload: {
+          gmail_user: settings.gmail_user,
+          gmail_app_password: settings.gmail_app_password,
+          to: selectedRecipients.to,
+          cc: selectedRecipients.cc,
+          bcc: selectedRecipients.bcc,
+          subject,
+          body,
+          attachment_path: pdfPath,
+        },
+      });
+
+      notify(responseMsg);
+    } catch (err) {
+      notify(String(err), true);
+    } finally {
+      setSendingEmail(false);
     }
   };
 
   const clearFields = () => {
     setFormData(initialFormData);
+    setExtractedFields({});
+    setReferredTo("");
     setMedicalReportPath(null);
+    setAttachMerged(false);
     setFormType("NPD");
+    setStatus(null);
   };
 
   return (
-    <div className="app-container">
-      <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <h1>SmartReferral</h1>
-        <button className="btn glass-panel" style={{ padding: "0.5rem" }} onClick={() => setIsSettingsOpen(true)}>
-          <Settings size={20} />
-        </button>
-      </header>
+    <div className="app-shell">
+      <header className="command-bar">
+        <div className="brand">
+          <Brain size={18} />
+          <span>SmartReferral</span>
+        </div>
 
-      <UploadSection 
-        medicalReportPath={medicalReportPath}
-        setMedicalReportPath={setMedicalReportPath}
-        onDataExtracted={handleDataExtracted}
-      />
-
-      <div className="glass-panel">
-        <div className="radio-group">
-          {(["NPD", "CDC", "External"] as FormType[]).map(type => (
-            <label key={type} className="radio-label">
-              <input 
-                type="radio" 
-                name="formType" 
-                value={type}
-                checked={formType === type}
-                onChange={() => setFormType(type)}
-              />
+        <div className="segmented-control" role="tablist" aria-label="Referral Form Type">
+          {(["NPD", "CDC", "External"] as FormType[]).map((type) => (
+            <button
+              key={type}
+              type="button"
+              role="tab"
+              aria-selected={formType === type}
+              className={`segment-btn ${formType === type ? "active" : ""}`}
+              onClick={() => setFormType(type)}
+            >
               {type}
-            </label>
+            </button>
           ))}
         </div>
 
-        <ReferralForm 
-          formType={formType} 
-          formData={formData} 
-          setFormData={setFormData} 
-        />
-      </div>
+        <div className="header-right">
+          <UploadSection
+            medicalReportPath={medicalReportPath}
+            setMedicalReportPath={handleReportSelected}
+            onDataExtracted={handleDataExtracted}
+            onNotify={notify}
+          />
+          <button
+            type="button"
+            className="icon-btn-dark"
+            onClick={() => setSettingsModalTab("pdf")}
+            title="Settings"
+          >
+            <Settings size={15} />
+          </button>
+        </div>
+      </header>
 
-      <div style={{ display: "flex", gap: "1rem" }}>
-        <button className="btn btn-primary" onClick={() => handleGenerate(false)}>
-          Generate Referral
+      <main className="workspace-body">
+        <ReferralForm
+          formType={formType}
+          formData={formData}
+          setFormData={setFormData}
+          extractedFields={extractedFields}
+        />
+
+        <RecipientBar
+          presets={{
+            to: settings.preset_to,
+            cc: settings.preset_cc,
+            bcc: settings.preset_bcc,
+          }}
+          selected={selectedRecipients}
+          onToggleEmail={handleToggleEmail}
+          onSetAll={handleSetAllEmails}
+          referredTo={referredTo}
+          setReferredTo={setReferredTo}
+          attachMerged={attachMerged}
+          setAttachMerged={setAttachMerged}
+          hasMedicalReport={Boolean(medicalReportPath)}
+          onOpenGmailSettings={() => setSettingsModalTab("gmail")}
+        />
+      </main>
+
+      {status && (
+        <div className={`status-banner ${status.isError ? "error" : ""}`}>
+          <span>{status.msg}</span>
+          <button
+            type="button"
+            className="status-close"
+            onClick={() => setStatus(null)}
+            title="Dismiss"
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
+
+      <footer className="action-dock">
+        <button
+          type="button"
+          className="btn btn-outline"
+          onClick={() => handleGenerate(false)}
+          disabled={sendingEmail}
+        >
+          Generate PDF
         </button>
-        <button className="btn glass-panel" style={{ color: "white" }} onClick={() => handleGenerate(true)}>
+        <button
+          type="button"
+          className="btn btn-slate"
+          onClick={() => handleGenerate(true)}
+          disabled={sendingEmail}
+        >
           Merge with EMR
         </button>
-        <button className="btn btn-success" disabled>
-          Send Referral
+        <button
+          type="button"
+          className="btn btn-black"
+          onClick={handleSendReferralEmail}
+          disabled={sendingEmail}
+        >
+          <Mail size={14} />
+          {sendingEmail ? "Sending..." : "Send Referral Email"}
         </button>
-        <button className="btn btn-warning" onClick={clearFields} style={{ marginLeft: "auto" }}>
-          Clear Fields
+        <button
+          type="button"
+          className="btn btn-ghost"
+          style={{ marginLeft: "auto" }}
+          onClick={clearFields}
+          disabled={sendingEmail}
+        >
+          <RotateCcw size={13} /> Clear
         </button>
-      </div>
+      </footer>
 
-      {isSettingsOpen && <SettingsModal onClose={() => setIsSettingsOpen(false)} />}
+      {settingsModalTab && (
+        <SettingsModal
+          initialSettings={settings}
+          initialTab={settingsModalTab}
+          onClose={() => setSettingsModalTab(null)}
+          onSaved={handleSettingsSaved}
+        />
+      )}
     </div>
   );
 }

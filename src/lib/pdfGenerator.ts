@@ -1,8 +1,57 @@
-import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
+import { PDFDocument, PDFFont, rgb, StandardFonts } from "pdf-lib";
+import fontkit from "@pdf-lib/fontkit";
 import { readFile, writeFile } from "@tauri-apps/plugin-fs";
 import { join, downloadDir } from "@tauri-apps/api/path";
+import { invoke } from "@tauri-apps/api/core";
 import { FormData, FormType } from "../App";
 import { AppSettings, defaultSettings } from "../components/SettingsModal";
+
+const SYSTEM_TTF_FONTS: Record<string, string> = {
+  Calibri: "calibri.ttf",
+  "Segoe UI": "segoeui.ttf",
+  Arial: "arial.ttf",
+  Verdana: "verdana.ttf",
+  Tahoma: "tahoma.ttf",
+  "Trebuchet MS": "trebuc.ttf",
+  Corbel: "corbel.ttf",
+  Candara: "Candara.ttf",
+  Georgia: "georgia.ttf",
+  Garamond: "GARA.TTF",
+  "Palatino Linotype": "pala.ttf",
+};
+
+const SERIF_FALLBACK_FONTS = new Set(["Georgia", "Garamond", "Palatino Linotype"]);
+const fontBytesCache = new Map<string, Uint8Array>();
+
+async function embedSelectedFont(pdfDoc: PDFDocument, fontName: string): Promise<PDFFont> {
+  const ttfFile = SYSTEM_TTF_FONTS[fontName];
+  if (ttfFile) {
+    try {
+      let fontBytes = fontBytesCache.get(ttfFile);
+      if (!fontBytes) {
+        const buffer = await invoke<ArrayBuffer>("load_system_font", { fileName: ttfFile });
+        fontBytes = new Uint8Array(buffer);
+        fontBytesCache.set(ttfFile, fontBytes);
+      }
+      pdfDoc.registerFontkit(fontkit);
+      return await pdfDoc.embedFont(fontBytes, { subset: true });
+    } catch (err) {
+      console.warn(`Falling back to standard PDF font for '${fontName}':`, err);
+      return pdfDoc.embedFont(
+        SERIF_FALLBACK_FONTS.has(fontName) ? StandardFonts.TimesRoman : StandardFonts.Helvetica
+      );
+    }
+  }
+
+  switch (fontName) {
+    case "Times-Roman":
+      return pdfDoc.embedFont(StandardFonts.TimesRoman);
+    case "Courier":
+      return pdfDoc.embedFont(StandardFonts.Courier);
+    default:
+      return pdfDoc.embedFont(StandardFonts.Helvetica);
+  }
+}
 
 // @ts-ignore
 import npdTemplateUrl from "../../templates/neuropedia_referral.pdf?url";
@@ -68,12 +117,7 @@ export async function generateReferralPdf(
     const pages = pdfDoc.getPages();
     const firstPage = pages[0];
 
-    let font;
-    switch (settings.font_name) {
-      case "Courier": font = await pdfDoc.embedFont(StandardFonts.Courier); break;
-      case "Times-Roman": font = await pdfDoc.embedFont(StandardFonts.TimesRoman); break;
-      default: font = await pdfDoc.embedFont(StandardFonts.Helvetica); break;
-    }
+    const font = await embedSelectedFont(pdfDoc, settings.font_name);
 
     const customColor = hexToRgb(settings.font_color);
     const blackColor = rgb(0, 0, 0);
@@ -124,7 +168,7 @@ export async function generateReferralPdf(
       // Reportlab wraps text top-down from Y coordinate.
       // pdf-lib's drawText with maxWidth wraps top-down, but its initial Y is the bottom of the first line.
       // So reportlab's Y is effectively the top line. This usually maps directly.
-      firstPage.drawText(textValue, {
+      firstPage.drawText(textValue.replace(/\r\n/g, "\n"), {
         x,
         y,
         size: fontSize,
