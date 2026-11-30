@@ -64,27 +64,36 @@ jobs:
           VER=$(node -p "require('./src-tauri/tauri.conf.json').version")
           echo "version=$VER" >> "$GITHUB_OUTPUT"
 
-      - name: Build Tauri application (${{ matrix.name }})
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      - name: Build Tauri application (Windows)
+        if: matrix.os == 'windows-latest'
         run: npx tauri build --target ${{ matrix.target }}
 
-      - name: Apply macOS ad-hoc signature fallback (when Apple Developer cert is not set)
-        if: matrix.os == 'macos-latest' && env.HAS_APPLE_CERT == 'false'
+      - name: Build & sign Tauri application (macOS)
+        if: matrix.os == 'macos-latest'
+        shell: bash
         env:
-          HAS_APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE != '' }}
+          RAW_APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE }}
+          RAW_APPLE_CERT_PWD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          RAW_APPLE_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          RAW_APPLE_ID: ${{ secrets.APPLE_ID }}
+          RAW_APPLE_PWD: ${{ secrets.APPLE_PASSWORD }}
+          RAW_APPLE_TEAM: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          APP_PATH="src-tauri/target/${{ matrix.target }}/release/bundle/macos/SmartReferral.app"
-          if [ -d "$APP_PATH" ]; then
+          if [ -n "$RAW_APPLE_CERT" ]; then
+            export APPLE_CERTIFICATE="$RAW_APPLE_CERT"
+            export APPLE_CERTIFICATE_PASSWORD="$RAW_APPLE_CERT_PWD"
+            export APPLE_SIGNING_IDENTITY="$RAW_APPLE_IDENTITY"
+            export APPLE_ID="$RAW_APPLE_ID"
+            export APPLE_PASSWORD="$RAW_APPLE_PWD"
+            export APPLE_TEAM_ID="$RAW_APPLE_TEAM"
+            npx tauri build --target ${{ matrix.target }}
+          else
+            # Build .app without triggering empty APPLE_CERTIFICATE keychain import
+            npx tauri build --target ${{ matrix.target }} --bundles app
+            APP_PATH="src-tauri/target/${{ matrix.target }}/release/bundle/macos/SmartReferral.app"
             codesign --force --deep --sign - "$APP_PATH"
             DMG_DIR="src-tauri/target/${{ matrix.target }}/release/bundle/dmg"
             mkdir -p "$DMG_DIR"
-            rm -f "$DMG_DIR"/*.dmg
             OUT_DMG="$DMG_DIR/SmartReferral_${{ steps.pkg.outputs.version }}_${{ matrix.arch_label }}.dmg"
             hdiutil create -volname "SmartReferral" -srcfolder "$APP_PATH" -ov -format UDZO "$OUT_DMG"
             codesign --force --sign - "$OUT_DMG"
