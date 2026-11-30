@@ -860,7 +860,7 @@ export function SettingsModal({
                   gap: "6px",
                 }}
               >
-                <div style={{ fontWeight: 700, fontSize: "0.9rem" }}>SmartReferral v1.0.61</div>
+                <div style={{ fontWeight: 700, fontSize: "0.9rem" }}>SmartReferral v1.1.0</div>
                 <div className="helper-text">
                   Offline-first clinical referral generator &amp; EMR PDF merger for Windows &amp;
                   macOS. Automatic update check runs on startup.

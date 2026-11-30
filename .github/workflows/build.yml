@@ -1,11 +1,17 @@
-name: Build Windows & macOS Bundles
+name: Build & Release Windows + macOS
 
-# Manual trigger only so pushes do NOT publish a new GitHub Release automatically.
 on:
+  push:
+    branches: ["main"]
+    paths:
+      - "package.json"
+      - "src-tauri/Cargo.toml"
+      - "src-tauri/tauri.conf.json"
+      - ".github/workflows/build.yml"
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-tauri:
@@ -16,12 +22,15 @@ jobs:
           - name: windows-x64
             os: windows-latest
             target: x86_64-pc-windows-msvc
+            arch_label: x64
           - name: macos-apple-silicon
             os: macos-latest
             target: aarch64-apple-darwin
+            arch_label: aarch64
           - name: macos-intel
             os: macos-latest
             target: x86_64-apple-darwin
+            arch_label: x64
 
     runs-on: ${{ matrix.os }}
 
@@ -48,7 +57,13 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      # Build Tauri bundle (automatically uses APPLE_CERTIFICATE / APPLE_ID / TAURI_SIGNING_PRIVATE_KEY if configured in repo Secrets)
+      - name: Read app version
+        id: pkg
+        shell: bash
+        run: |
+          VER=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
       - name: Build Tauri application (${{ matrix.name }})
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -59,8 +74,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: npx tauri build --target ${{ matrix.target }}
 
-      # When no paid Apple Developer certificate is configured, apply ad-hoc signature so Apple Silicon Gatekeeper does not report "App is damaged"
-      - name: Apply macOS ad-hoc signature fallback (Internal Distribution)
+      - name: Apply macOS ad-hoc signature fallback (when Apple Developer cert is not set)
         if: matrix.os == 'macos-latest' && env.HAS_APPLE_CERT == 'false'
         env:
           HAS_APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE != '' }}
@@ -71,34 +85,82 @@ jobs:
             DMG_DIR="src-tauri/target/${{ matrix.target }}/release/bundle/dmg"
             mkdir -p "$DMG_DIR"
             rm -f "$DMG_DIR"/*.dmg
-            hdiutil create -volname "SmartReferral" -srcfolder "$APP_PATH" -ov -format UDZO "$DMG_DIR/SmartReferral_1.0.61_${{ matrix.name }}.dmg"
-            codesign --force --sign - "$DMG_DIR/SmartReferral_1.0.61_${{ matrix.name }}.dmg"
+            OUT_DMG="$DMG_DIR/SmartReferral_${{ steps.pkg.outputs.version }}_${{ matrix.arch_label }}.dmg"
+            hdiutil create -volname "SmartReferral" -srcfolder "$APP_PATH" -ov -format UDZO "$OUT_DMG"
+            codesign --force --sign - "$OUT_DMG"
           fi
 
-      - name: Generate SHA256SUMS.txt (Windows)
+      - name: Stage Windows installers
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
-          $outDir = "dist-artifacts"
-          New-Item -ItemType Directory -Path $outDir -Force | Out-Null
-          Copy-Item "src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi" -Destination $outDir -ErrorAction SilentlyContinue
-          Copy-Item "src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe" -Destination $outDir -ErrorAction SilentlyContinue
-          $lines = Get-ChildItem -Path $outDir -File | ForEach-Object {
-            $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$hash  $($_.Name)"
-          }
-          $lines | Set-Content -Path "$outDir/SHA256SUMS.txt" -Encoding UTF8
+          New-Item -ItemType Directory -Path "dist-artifacts" -Force | Out-Null
+          Copy-Item "src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi" -Destination "dist-artifacts" -ErrorAction SilentlyContinue
+          Copy-Item "src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe" -Destination "dist-artifacts" -ErrorAction SilentlyContinue
 
-      - name: Generate SHA256SUMS.txt (macOS)
+      - name: Stage macOS DMG installer
         if: matrix.os == 'macos-latest'
         run: |
           mkdir -p dist-artifacts
           cp src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg dist-artifacts/
-          cd dist-artifacts
-          shasum -a 256 *.dmg > SHA256SUMS.txt
 
-      - name: Upload Build Bundle & SHA256SUMS
+      - name: Upload staged platform bundle
         uses: actions/upload-artifact@v4
         with:
-          name: SmartReferral-${{ matrix.name }}
+          name: bundle-${{ matrix.name }}
           path: dist-artifacts/*
+
+  publish-release:
+    needs: build-tauri
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read release version
+        id: meta
+        run: |
+          VER=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Download all platform bundles
+        uses: actions/download-artifact@v4
+        with:
+          pattern: bundle-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate unified SHA256SUMS.txt
+        run: |
+          cd release-assets
+          ls -lh
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release ${{ steps.meta.outputs.tag }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: "SmartReferral ${{ steps.meta.outputs.tag }} (Windows & macOS)"
+          draft: false
+          prerelease: false
+          files: release-assets/*
+          body: |
+            ## SmartReferral ${{ steps.meta.outputs.tag }}
+
+            ### Downloads
+            - **Windows (x64)**: `.msi` or `-setup.exe` installer
+            - **macOS (Apple Silicon M1–M4)**: `SmartReferral_${{ steps.meta.outputs.version }}_aarch64.dmg`
+            - **macOS (Intel)**: `SmartReferral_${{ steps.meta.outputs.version }}_x64.dmg`
+
+            ### Highlights
+            - Refreshed monochrome Obsidian + Bento zero-scroll interface
+            - Direct Gmail TLS SMTP dispatch with native OS Keychain storage & rich HTML templates
+            - Expandable `To`, `CC`, and `BCC` recipient popovers + `{referred_to}` interpolation
+            - Warm highlight verification for auto-extracted EMR fields
+            - 13 curated professional typography families with TrueType subsetting
+            - Automatic SHA-256 verified release updater
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
