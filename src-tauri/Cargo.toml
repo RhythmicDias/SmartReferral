@@ -27,5 +27,7 @@ tauri-plugin-dialog = "2"
 lettre = { version = "0.11", default-features = false, features = ["tokio1", "tokio1-native-tls", "smtp-transport", "builder"] }
 keyring = { version = "3", features = ["windows-native", "apple-native"] }
 reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json"] }
+sha2 = "0.10"
+zeroize = "1"
 
 

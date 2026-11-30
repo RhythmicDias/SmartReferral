@@ -9,6 +9,7 @@ export interface UpdateCheckResult {
   html_url: string;
   asset_name: string | null;
   asset_url: string | null;
+  asset_sha256: string | null;
 }
 
 export async function checkAndPromptUpdate(options: {
@@ -44,12 +45,13 @@ export async function checkAndPromptUpdate(options: {
     }
 
     if (info.asset_url && info.asset_name) {
-      options.onStatus?.(`Downloading update ${info.asset_name}...`, false);
+      options.onStatus?.(`Downloading & verifying ${info.asset_name}...`, false);
       await invoke<string>("download_and_install_update", {
         assetUrl: info.asset_url,
         assetName: info.asset_name,
+        expectedSha256: info.asset_sha256,
       });
-      const doneMsg = `Installer (${info.asset_name}) downloaded and launched.`;
+      const doneMsg = `Verified installer (${info.asset_name}) and launched setup.`;
       options.onStatus?.(doneMsg, false);
       return doneMsg;
     }

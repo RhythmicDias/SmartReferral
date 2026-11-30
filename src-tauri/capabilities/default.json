@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Least-privilege capability for the main SmartReferral window",
+  "description": "Strict least-privilege capability for the main SmartReferral window",
   "windows": [
     "main"
   ],
@@ -28,11 +28,7 @@
     {
       "identifier": "fs:allow-read-file",
       "allow": [
-        { "path": "$APPDATA/**" },
-        { "path": "$DOWNLOAD/**" },
-        { "path": "$DOCUMENT/**" },
-        { "path": "$DESKTOP/**" },
-        { "path": "$PICTURE/**" }
+        { "path": "$APPDATA/**" }
       ]
     },
     {
