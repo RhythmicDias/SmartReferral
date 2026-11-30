@@ -28,7 +28,7 @@ body {
   padding: 28px 20px;
 }
 
-/* Framed Architectural Sheet (Devialet Gallery Frame) */
+/* Framed Architectural Sheet */
 .page-frame {
   max-width: 1240px;
   margin: 0 auto;
@@ -99,7 +99,7 @@ body {
 /* Sculpted Silk Hero Section */
 .hero {
   position: relative;
-  padding: 36px 52px 54px;
+  padding: 28px 52px 54px;
   background:
     radial-gradient(ellipse 80% 55% at 50% 35%, rgba(255, 255, 255, 0.96) 0%, rgba(246, 246, 247, 0) 75%),
     linear-gradient(125deg, #ffffff 0%, #f1f1f4 36%, #ffffff 54%, #ededf0 78%, #fafafa 100%);
@@ -123,29 +123,36 @@ body {
 .hero-title-wrap {
   position: relative;
   z-index: 2;
-  max-width: 1080px;
-  margin: 12px auto 0;
-  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 8px auto 18px;
 }
 
+.hero-title-inner {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+/* Reduced to 50% of previous size so SMARTREFERRAL sits centered with generous margins */
 .hero-wordmark {
-  font-size: clamp(2.6rem, 8.2vw, 6.9rem);
+  font-size: clamp(1.3rem, 4.1vw, 3.45rem);
   font-weight: 800;
-  letter-spacing: 0.09em;
-  line-height: 0.95;
+  letter-spacing: 0.12em;
+  line-height: 1.05;
   text-transform: uppercase;
   color: var(--ink-black);
   user-select: none;
+  white-space: nowrap;
 }
 
 .hero-subcaption {
-  text-align: left;
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   font-weight: 600;
-  letter-spacing: 0.01em;
+  letter-spacing: 0.02em;
   color: var(--ink-charcoal);
-  margin-top: 10px;
-  padding-left: 3%;
+  margin-top: 6px;
 }
 
 /* Centerpiece Showcase + Sculpted Cylindrical Pedestal */
@@ -155,36 +162,34 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  margin-top: -22px;
+  margin-top: 4px;
 }
 
 .app-monolith {
-  width: min(640px, 88vw);
-  border-radius: 14px;
-  overflow: hidden;
-  box-shadow:
-    0 28px 60px -15px rgba(12, 12, 14, 0.28),
-    0 8px 20px -6px rgba(12, 12, 14, 0.14),
-    0 0 0 1px rgba(12, 12, 14, 0.08);
-  background: var(--ink-black);
-  transform: translateY(8px);
+  width: min(620px, 88vw);
+  background: transparent;
+  filter:
+    drop-shadow(0 28px 42px rgba(12, 12, 14, 0.22))
+    drop-shadow(0 6px 14px rgba(12, 12, 14, 0.1));
+  transform: translateY(6px);
   transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .app-monolith:hover {
-  transform: translateY(2px) scale(1.01);
+  transform: translateY(0px) scale(1.012);
 }
 
 .app-monolith img {
   display: block;
   width: 100%;
   height: auto;
+  border-radius: 14px;
 }
 
 .pedestal-base {
   width: min(440px, 74vw);
-  height: 112px;
-  margin-top: -12px;
+  height: 106px;
+  margin-top: -10px;
   border-radius: 50% / 22px;
   background:
     radial-gradient(ellipse 50% 18% at 50% 0%, #ffffff 0%, #ededf0 70%, #e2e2e6 100%),
@@ -226,7 +231,7 @@ body {
   align-items: flex-end;
   justify-content: space-between;
   gap: 20px;
-  margin-top: -26px;
+  margin-top: -22px;
 }
 
 .hero-blurb {
@@ -258,12 +263,12 @@ body {
 /* About / Architecture Editorial Split */
 .editorial-section {
   background-color: var(--bg-alabaster);
-  padding: 84px 52px 68px;
+  padding: 80px 52px 72px;
 }
 
 .section-header {
   text-align: center;
-  margin-bottom: 42px;
+  margin-bottom: 40px;
 }
 
 .section-header h2 {
@@ -310,21 +315,94 @@ body {
   background-color: var(--ink-charcoal);
 }
 
+/* Studio Screenshot Trio Showcase */
+.screenshot-trio {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 24px;
+  max-width: 1080px;
+  margin: 0 auto 36px;
+}
+
+.screenshot-card {
+  background: var(--bg-pure);
+  border: 1px solid #e2e4e9;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 14px 30px -14px rgba(12, 12, 14, 0.12);
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.3s ease;
+  cursor: zoom-in;
+  display: flex;
+  flex-direction: column;
+}
+
+.screenshot-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 22px 42px -14px rgba(12, 12, 14, 0.2);
+}
+
+.screenshot-media {
+  aspect-ratio: 1100 / 840;
+  overflow: hidden;
+  background: #e6e8ed;
+}
+
+.screenshot-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.35s ease;
+}
+
+.screenshot-card:hover .screenshot-media img {
+  transform: scale(1.025);
+}
+
+.screenshot-caption {
+  padding: 16px 18px 18px;
+  border-top: 1px solid #eceef2;
+  background: var(--bg-pure);
+}
+
+.screenshot-tag {
+  display: block;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+  margin-bottom: 5px;
+}
+
+.screenshot-caption h3 {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--ink-black);
+  margin-bottom: 4px;
+}
+
+.screenshot-caption p {
+  font-size: 0.73rem;
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+
 /* Three Monochrome Architectural Gallery Plates */
 .gallery-trio {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 24px;
-  max-width: 1060px;
+  max-width: 1080px;
   margin: 0 auto;
 }
 
 .gallery-plate {
   background: linear-gradient(160deg, #18181b 0%, #09090b 100%);
   color: #fafafa;
-  border-radius: 6px;
-  padding: 28px 24px;
-  min-height: 195px;
+  border-radius: 10px;
+  padding: 24px 22px;
+  min-height: 175px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -354,15 +432,16 @@ body {
 }
 
 .plate-visual {
-  margin: 18px 0;
+  margin: 14px 0;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  flex-wrap: wrap;
   color: #ffffff;
 }
 
 .plate-pill {
-  font-size: 0.68rem;
+  font-size: 0.67rem;
   font-weight: 600;
   padding: 4px 10px;
   border-radius: 999px;
@@ -372,14 +451,14 @@ body {
 }
 
 .plate-title {
-  font-size: 0.88rem;
+  font-size: 0.86rem;
   font-weight: 700;
   letter-spacing: 0.02em;
-  margin-bottom: 5px;
+  margin-bottom: 4px;
 }
 
 .plate-desc {
-  font-size: 0.73rem;
+  font-size: 0.72rem;
   line-height: 1.5;
   color: #a1a1aa;
 }
@@ -614,6 +693,31 @@ body {
   opacity: 0.6;
 }
 
+/* Monochrome Lightbox Modal */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  background: rgba(12, 12, 14, 0.82);
+  backdrop-filter: blur(8px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 999;
+  padding: 24px;
+  cursor: zoom-out;
+}
+
+.lightbox.open {
+  display: flex;
+}
+
+.lightbox img {
+  max-width: min(1000px, 94vw);
+  max-height: 88vh;
+  border-radius: 14px;
+  box-shadow: 0 30px 70px rgba(0, 0, 0, 0.5);
+}
+
 @media (max-width: 900px) {
   body {
     padding: 10px;
@@ -629,6 +733,10 @@ body {
   .nav-links {
     display: none;
   }
+  .hero-wordmark {
+    white-space: normal;
+    word-break: break-word;
+  }
   .editorial-split {
     grid-template-columns: 1fr;
     gap: 18px;
@@ -642,6 +750,7 @@ body {
     height: 1px;
     min-height: 1px;
   }
+  .screenshot-trio,
   .gallery-trio {
     grid-template-columns: 1fr;
   }

@@ -18,7 +18,7 @@
       <ul class="nav-links">
         <li><a href="#home">Home</a></li>
         <li><a href="#about">About</a></li>
-        <li><a href="#capabilities">Capabilities</a></li>
+        <li><a href="#interface">Interface</a></li>
         <li><a href="#editions">Editions</a></li>
       </ul>
       <a href="#editions" class="nav-cta">Download</a>
@@ -27,14 +27,16 @@
     <!-- Monumental Monochrome Hero -->
     <section class="hero">
       <div class="hero-title-wrap">
-        <h1 class="hero-wordmark">SMARTREFERRAL</h1>
-        <p class="hero-subcaption">Elevate Clinical Precision.</p>
+        <div class="hero-title-inner">
+          <h1 class="hero-wordmark">SMARTREFERRAL</h1>
+          <p class="hero-subcaption">Elevate Clinical Precision.</p>
+        </div>
       </div>
 
       <div class="pedestal-stage">
         <div class="app-monolith">
           <img
-            src="./assets/app-showcase.jpg"
+            src="./assets/app-showcase.png"
             alt="SmartReferral Obsidian and White Bento Desktop Interface"
           />
         </div>
@@ -80,7 +82,7 @@
       </div>
     </section>
 
-    <!-- Editorial About & Monochrome Capabilities Trio -->
+    <!-- Editorial About, Studio Screenshot Gallery & Capabilities -->
     <section class="editorial-section" id="about">
       <div class="section-header">
         <h2>About SmartReferral</h2>
@@ -95,6 +97,54 @@
         <p class="split-col right">
           Built natively on Rust and Tauri for Windows and macOS, every medical report stays strictly on your workstation. Zero external cloud servers, OS Keychain credential encryption, and one-click rich HTML Gmail dispatch come standard.
         </p>
+      </div>
+
+      <!-- Studio-Edited Real Application Screenshots -->
+      <div class="screenshot-trio" id="interface">
+        <figure class="screenshot-card" data-full="./assets/screen-pdf.jpg">
+          <div class="screenshot-media">
+            <img
+              src="./assets/screen-pdf.jpg"
+              alt="SmartReferral Document & PDF Typography Settings"
+              loading="lazy"
+            />
+          </div>
+          <figcaption class="screenshot-caption">
+            <span class="screenshot-tag">01 &middot; Document &amp; PDF</span>
+            <h3>Curated Typography &amp; Signature</h3>
+            <p>13 professional sans-serif &amp; serif font families with live preview, custom colors, and embedded clinician signatures.</p>
+          </figcaption>
+        </figure>
+
+        <figure class="screenshot-card" data-full="./assets/screen-gmail.jpg">
+          <div class="screenshot-media">
+            <img
+              src="./assets/screen-gmail.jpg"
+              alt="SmartReferral Gmail Integration and Recipient Presets"
+              loading="lazy"
+            />
+          </div>
+          <figcaption class="screenshot-caption">
+            <span class="screenshot-tag">02 &middot; Gmail Studio</span>
+            <h3>OS Keychain &amp; Preset Recipients</h3>
+            <p>Encrypted native Keychain credential storage, prefilled To / CC / BCC lists, and rich HTML email templates.</p>
+          </figcaption>
+        </figure>
+
+        <figure class="screenshot-card" data-full="./assets/screen-updates.jpg">
+          <div class="screenshot-media">
+            <img
+              src="./assets/screen-updates.jpg"
+              alt="SmartReferral Automatic Release Updater"
+              loading="lazy"
+            />
+          </div>
+          <figcaption class="screenshot-caption">
+            <span class="screenshot-tag">03 &middot; Maintenance</span>
+            <h3>SHA-256 Verified Auto-Updater</h3>
+            <p>Automatic startup release checks with cryptographic SHA-256 verification and one-click installer launch.</p>
+          </figcaption>
+        </figure>
       </div>
 
       <div class="gallery-trio" id="capabilities">
@@ -123,7 +173,7 @@
           <div>
             <h3 class="plate-title">Multi-Template &amp; EMR Merge</h3>
             <p class="plate-desc">
-              Maps clinical assessments onto official Neuropedia, CDC, or External templates using 13 curated typography families and merges full EMR PDFs.
+              Maps clinical assessments onto official Neuropedia, CDC, or External templates using subsetted TrueType fonts and merges full EMR PDFs.
             </p>
           </div>
         </article>
@@ -131,7 +181,7 @@
         <article class="gallery-plate">
           <span class="plate-index">03 &middot; Dispatch</span>
           <div class="plate-visual">
-            <span class="plate-pill">TLS 1.3 SMTP</span>
+            <span class="plate-pill">TLS SMTP</span>
             <span class="plate-pill">OS Keychain</span>
           </div>
           <div>
@@ -216,6 +266,11 @@
     </section>
   </div>
 
+  <!-- Full-Resolution Screenshot Lightbox -->
+  <div class="lightbox" id="lightbox" role="dialog" aria-label="Screenshot Preview">
+    <img id="lightboxImg" src="" alt="Expanded Screenshot" />
+  </div>
+
   <script>
     document.getElementById("yearSpan").textContent = new Date().getFullYear();
 
@@ -249,7 +304,7 @@
         sub: "AUTO",
         badge: "04 · Seamless Maintenance",
         heading: "Automatic Release Updater",
-        copy: "Checks GitHub Releases automatically on launch, verifies official release origin over HTTPS, and downloads the matching Windows or macOS installer.",
+        copy: "Checks GitHub Releases automatically on launch, verifies SHA-256 integrity over HTTPS, and downloads the matching Windows or macOS installer.",
         cta: "Release Channel"
       }
     ];
@@ -281,6 +336,20 @@
     document.getElementById("nextSlideBtn").addEventListener("click", () => renderSlide(activeIdx + 1));
     document.querySelectorAll(".index-num").forEach((btn) => {
       btn.addEventListener("click", () => renderSlide(Number(btn.dataset.index)));
+    });
+
+    // Screenshot Lightbox
+    const lightbox = document.getElementById("lightbox");
+    const lightboxImg = document.getElementById("lightboxImg");
+    document.querySelectorAll(".screenshot-card").forEach((card) => {
+      card.addEventListener("click", () => {
+        lightboxImg.src = card.dataset.full;
+        lightbox.classList.add("open");
+      });
+    });
+    lightbox.addEventListener("click", () => lightbox.classList.remove("open"));
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") lightbox.classList.remove("open");
     });
 
     renderSlide(0);
