@@ -2,11 +2,12 @@
   --bg-alabaster: #f6f6f7;
   --bg-pure: #ffffff;
   --bg-capsule: #e7e7ea;
-  --ink-black: #0c0c0e;
-  --ink-charcoal: #27272a;
-  --ink-muted: #6b6b73;
-  --hairline: #d4d4d8;
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;
+  --ink-black: #09090b;
+  --ink-charcoal: #334155;
+  --ink-muted: #64748b;
+  --hairline: #cbd5e1;
+  /* Exact font stack from SmartReferral src/index.css */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
 }
 
 * {
@@ -49,10 +50,9 @@ body {
 }
 
 .nav-brand {
-  font-size: 0.85rem;
-  font-weight: 800;
-  letter-spacing: 0.28em;
-  text-transform: uppercase;
+  font-size: 0.96rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
   color: var(--ink-black);
   text-decoration: none;
 }
@@ -60,34 +60,32 @@ body {
 .nav-links {
   display: flex;
   align-items: center;
-  gap: 38px;
+  gap: 32px;
   list-style: none;
 }
 
 .nav-links a {
-  font-size: 0.68rem;
+  font-size: 0.78rem;
   font-weight: 600;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
+  letter-spacing: -0.005em;
   color: var(--ink-charcoal);
   text-decoration: none;
-  transition: opacity 0.2s ease;
+  transition: color 0.2s ease;
 }
 
 .nav-links a:hover {
-  opacity: 0.55;
+  color: var(--ink-black);
 }
 
 .nav-cta {
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: -0.005em;
   color: var(--ink-black);
   text-decoration: none;
   border: 1px solid var(--ink-black);
   border-radius: 999px;
-  padding: 8px 24px;
+  padding: 7px 20px;
   transition: background-color 0.2s ease, color 0.2s ease;
 }
 
@@ -135,24 +133,23 @@ body {
   align-items: flex-start;
 }
 
-/* Reduced to 50% of previous size so SMARTREFERRAL sits centered with generous margins */
+/* App-matched Inter display wordmark at 50% scale */
 .hero-wordmark {
-  font-size: clamp(1.3rem, 4.1vw, 3.45rem);
-  font-weight: 800;
-  letter-spacing: 0.12em;
+  font-size: clamp(1.5rem, 4.1vw, 3.45rem);
+  font-weight: 700;
+  letter-spacing: -0.025em;
   line-height: 1.05;
-  text-transform: uppercase;
   color: var(--ink-black);
   user-select: none;
   white-space: nowrap;
 }
 
 .hero-subcaption {
-  font-size: 0.78rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--ink-charcoal);
-  margin-top: 6px;
+  font-size: 0.8rem;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  color: var(--ink-muted);
+  margin-top: 5px;
 }
 
 /* Centerpiece Showcase + Sculpted Cylindrical Pedestal */
@@ -272,17 +269,16 @@ body {
 }
 
 .section-header h2 {
-  font-size: 1.55rem;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
   color: var(--ink-black);
 }
 
 .section-header p {
-  font-size: 0.78rem;
+  font-size: 0.82rem;
   color: var(--ink-muted);
-  margin-top: 6px;
+  margin-top: 5px;
 }
 
 .editorial-split {
@@ -367,23 +363,24 @@ body {
 
 .screenshot-tag {
   display: block;
-  font-size: 0.62rem;
-  font-weight: 700;
-  letter-spacing: 0.18em;
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--ink-muted);
   margin-bottom: 5px;
 }
 
 .screenshot-caption h3 {
-  font-size: 0.88rem;
-  font-weight: 700;
+  font-size: 0.9rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--ink-black);
   margin-bottom: 4px;
 }
 
 .screenshot-caption p {
-  font-size: 0.73rem;
+  font-size: 0.76rem;
   line-height: 1.5;
   color: var(--ink-muted);
 }
@@ -425,9 +422,9 @@ body {
 
 .plate-index {
   font-size: 0.65rem;
-  font-weight: 700;
-  letter-spacing: 0.2em;
-  color: #a1a1aa;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: #94a3b8;
   text-transform: uppercase;
 }
 
@@ -451,16 +448,25 @@ body {
 }
 
 .plate-title {
-  font-size: 0.86rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
+  font-size: 0.9rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   margin-bottom: 4px;
 }
 
 .plate-desc {
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   line-height: 1.5;
-  color: #a1a1aa;
+  color: #94a3b8;
+}
+
+.plate-desc code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.7rem;
+  background: rgba(255, 255, 255, 0.08);
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: #e2e8f0;
 }
 
 /* Interactive Editions / Platform Carousel Section */
@@ -546,9 +552,9 @@ body {
 
 .edition-badge {
   display: inline-block;
-  font-size: 0.64rem;
-  font-weight: 700;
-  letter-spacing: 0.18em;
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   padding: 4px 12px;
   border-radius: 999px;
@@ -558,14 +564,14 @@ body {
 }
 
 .edition-heading {
-  font-size: 1.4rem;
-  font-weight: 800;
-  letter-spacing: -0.01em;
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
   margin-bottom: 8px;
 }
 
 .edition-copy {
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
   line-height: 1.6;
   color: var(--ink-muted);
   margin-bottom: 22px;
@@ -586,39 +592,37 @@ body {
   background: var(--ink-black);
   color: #ffffff;
   text-decoration: none;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  padding: 10px 20px;
-  border-radius: 999px;
-  transition: opacity 0.2s ease;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  padding: 9px 18px;
+  border-radius: 8px;
+  transition: background-color 0.2s ease;
 }
 
 .btn-solid-black:hover {
-  opacity: 0.84;
+  background-color: #1e293b;
 }
 
 .btn-outline-pill {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  background: transparent;
+  background: #ffffff;
   color: var(--ink-black);
-  border: 1px solid var(--ink-black);
+  border: 1px solid var(--hairline);
   text-decoration: none;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: -0.005em;
   padding: 9px 18px;
-  border-radius: 999px;
+  border-radius: 8px;
   transition: all 0.2s ease;
 }
 
 .btn-outline-pill:hover {
-  background: var(--ink-black);
-  color: #ffffff;
+  background: #f8fafc;
+  border-color: #94a3b8;
 }
 
 /* Collection Bottom Bar + Numbered Progress */
@@ -632,11 +636,10 @@ body {
 }
 
 .collection-title {
-  font-size: 1.55rem;
-  font-weight: 800;
-  line-height: 1.12;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
 }
 
 .slide-index-bar {
