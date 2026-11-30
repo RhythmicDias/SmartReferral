@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import "./index.css";
 import { UploadSection } from "./components/UploadSection";
 import { ReferralForm } from "./components/ReferralForm";
@@ -11,9 +11,11 @@ import {
   DEFAULT_EMAIL_SUBJECT,
   DEFAULT_HTML_EMAIL_BODY,
   loadSavedSettings,
+  sanitizeEmailHtml,
 } from "./components/SettingsModal";
 import { Brain, Settings, Mail, RotateCcw, X } from "lucide-react";
 import { generateReferralPdf } from "./lib/pdfGenerator";
+import { checkAndPromptUpdate } from "./lib/updater";
 import { invoke } from "@tauri-apps/api/core";
 
 export type FormType = "NPD" | "CDC" | "External";
@@ -76,8 +78,10 @@ function interpolateTemplate(
   asHtml = false
 ): string {
   const wrap = (val: string) => (asHtml ? escapeHtml(val) : val);
-  const resolvedReferredTo = (referredTo.trim() || formData.referral_to.trim())
-    .replace(/\s*[\r\n]+\s*/g, ", ");
+  const resolvedReferredTo = (referredTo.trim() || formData.referral_to.trim()).replace(
+    /\s*[\r\n]+\s*/g,
+    ", "
+  );
 
   return template
     .replace(/\{patient_name\}/gi, wrap(formData.patient_name || "Patient"))
@@ -108,16 +112,22 @@ function App() {
   const [attachMerged, setAttachMerged] = useState(false);
   const [sendingEmail, setSendingEmail] = useState(false);
   const [status, setStatus] = useState<{ msg: string; isError: boolean } | null>(null);
+  const updateCheckedRef = useRef(false);
+
+  const notify = (msg: string, isError = false) => {
+    setStatus({ msg, isError });
+  };
 
   useEffect(() => {
     loadSavedSettings().then((loaded) => {
       setSettings(loaded);
     });
-  }, []);
 
-  const notify = (msg: string, isError = false) => {
-    setStatus({ msg, isError });
-  };
+    if (!updateCheckedRef.current) {
+      updateCheckedRef.current = true;
+      checkAndPromptUpdate({ silentIfCurrent: true, onStatus: notify });
+    }
+  }, []);
 
   const handleReportSelected = (path: string | null) => {
     setMedicalReportPath(path);
@@ -230,13 +240,14 @@ function App() {
         referredTo,
         false
       );
-      const body = interpolateTemplate(
+      const rawBody = interpolateTemplate(
         settings.email_body || DEFAULT_HTML_EMAIL_BODY,
         formData,
         formType,
         referredTo,
         true
       );
+      const body = sanitizeEmailHtml(rawBody);
 
       const responseMsg = await invoke<string>("send_referral_email", {
         payload: {
@@ -393,6 +404,7 @@ function App() {
           initialTab={settingsModalTab}
           onClose={() => setSettingsModalTab(null)}
           onSaved={handleSettingsSaved}
+          onNotify={notify}
         />
       )}
     </div>

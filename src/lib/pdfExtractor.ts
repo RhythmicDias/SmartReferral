@@ -12,7 +12,6 @@ export async function extractInfoFromReport(filePath: string): Promise<Partial<F
     // Read the PDF file into a byte array using Tauri FS
     const fileBytes = await readFile(filePath);
     
-    // Load the PDF document
     const loadingTask = pdfjsLib.getDocument({ data: fileBytes });
     const pdf = await loadingTask.promise;
     
@@ -70,7 +69,6 @@ export async function extractInfoFromReport(filePath: string): Promise<Partial<F
     return mappedData;
 
   } catch (error: any) {
-    console.error("Error extracting PDF:", error);
-    throw new Error(error.message || String(error));
+    throw new Error(error.message || "Failed to extract text from PDF report.");
   }
 }

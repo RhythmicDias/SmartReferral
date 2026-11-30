@@ -14,10 +14,20 @@ import {
   Code,
   RotateCcw,
 } from "lucide-react";
-import { BaseDirectory, readTextFile, writeTextFile, exists, mkdir } from "@tauri-apps/plugin-fs";
+import {
+  BaseDirectory,
+  readTextFile,
+  writeTextFile,
+  readFile,
+  writeFile,
+  exists,
+  mkdir,
+} from "@tauri-apps/plugin-fs";
+import { appDataDir, join } from "@tauri-apps/api/path";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl as openBrowser } from "@tauri-apps/plugin-opener";
 import { invoke } from "@tauri-apps/api/core";
+import { checkAndPromptUpdate } from "../lib/updater";
 
 export type SettingsTab = "pdf" | "gmail" | "about";
 
@@ -71,12 +81,40 @@ export const defaultSettings: AppSettings = {
 const HTML_TAG_RE =
   /<\/?(?:p|br|div|span|strong|b|em|i|u|ul|ol|li|table|tr|td|th|h[1-6]|a|blockquote|hr)\b/i;
 
+const FORBIDDEN_ELEMENTS =
+  "script,iframe,object,embed,form,input,button,meta,link,style,base,svg,math";
+
+export function sanitizeEmailHtml(html: string): string {
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(html, "text/html");
+
+  doc.querySelectorAll(FORBIDDEN_ELEMENTS).forEach((el) => el.remove());
+
+  doc.body.querySelectorAll("*").forEach((el) => {
+    for (const attr of Array.from(el.attributes)) {
+      const name = attr.name.toLowerCase();
+      const val = attr.value.trim().toLowerCase();
+      if (
+        name.startsWith("on") ||
+        ((name === "href" || name === "src" || name === "xlink:href") &&
+          (val.startsWith("javascript:") ||
+            val.startsWith("vbscript:") ||
+            val.startsWith("data:text/html")))
+      ) {
+        el.removeAttribute(attr.name);
+      }
+    }
+  });
+
+  return doc.body.innerHTML;
+}
+
 function ensureHtmlBody(raw: unknown): string {
   if (typeof raw !== "string" || !raw.trim() || raw === LEGACY_DEFAULT_BODY) {
     return DEFAULT_HTML_EMAIL_BODY;
   }
   if (HTML_TAG_RE.test(raw)) {
-    return raw;
+    return sanitizeEmailHtml(raw);
   }
   return raw
     .replace(/&/g, "&amp;")
@@ -85,12 +123,41 @@ function ensureHtmlBody(raw: unknown): string {
     .replace(/\n/g, "<br>");
 }
 
+function stripPasswordForDisk(settings: AppSettings): Omit<AppSettings, "gmail_app_password"> {
+  const { gmail_app_password: _, ...diskSafe } = settings;
+  return diskSafe;
+}
+
 export async function loadSavedSettings(): Promise<AppSettings> {
+  let keychainPassword = "";
+  try {
+    keychainPassword = await invoke<string>("get_gmail_password");
+  } catch {
+    // Keychain unavailable outside Tauri runtime
+  }
+
   try {
     const hasSettings = await exists("settings.json", { baseDir: BaseDirectory.AppData });
     if (hasSettings) {
       const data = await readTextFile("settings.json", { baseDir: BaseDirectory.AppData });
       const parsed = JSON.parse(data);
+
+      // Migrate any legacy plaintext App Password from settings.json into OS Keychain
+      if (typeof parsed.gmail_app_password === "string" && parsed.gmail_app_password.trim()) {
+        if (!keychainPassword) {
+          keychainPassword = parsed.gmail_app_password.trim();
+          try {
+            await invoke("save_gmail_password", { appPassword: keychainPassword });
+          } catch {
+            // Keep in memory if keychain write fails
+          }
+        }
+        delete parsed.gmail_app_password;
+        await writeTextFile("settings.json", JSON.stringify(parsed, null, 2), {
+          baseDir: BaseDirectory.AppData,
+        });
+      }
+
       const savedSubject =
         typeof parsed.email_subject === "string" &&
         parsed.email_subject.trim() &&
@@ -101,6 +168,7 @@ export async function loadSavedSettings(): Promise<AppSettings> {
       return {
         ...defaultSettings,
         ...parsed,
+        gmail_app_password: keychainPassword,
         email_subject: savedSubject,
         email_body: ensureHtmlBody(parsed.email_body),
         preset_to: Array.isArray(parsed.preset_to) ? parsed.preset_to : [],
@@ -108,10 +176,11 @@ export async function loadSavedSettings(): Promise<AppSettings> {
         preset_bcc: Array.isArray(parsed.preset_bcc) ? parsed.preset_bcc : [],
       };
     }
-  } catch (err) {
-    console.error("Failed to load settings", err);
+  } catch {
+    console.warn("Could not load saved settings; using defaults.");
   }
-  return defaultSettings;
+
+  return { ...defaultSettings, gmail_app_password: keychainPassword };
 }
 
 interface SettingsModalProps {
@@ -119,6 +188,7 @@ interface SettingsModalProps {
   initialTab?: SettingsTab;
   onClose: () => void;
   onSaved: (updated: AppSettings) => void;
+  onNotify: (msg: string, isError?: boolean) => void;
 }
 
 const isValidEmail = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
@@ -138,6 +208,7 @@ export function SettingsModal({
   initialTab = "pdf",
   onClose,
   onSaved,
+  onNotify,
 }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [settings, setSettings] = useState<AppSettings>(initialSettings);
@@ -158,8 +229,9 @@ export function SettingsModal({
 
   useEffect(() => {
     if (activeTab === "gmail" && !rawHtmlMode && editorRef.current) {
-      if (editorRef.current.innerHTML !== settings.email_body) {
-        editorRef.current.innerHTML = settings.email_body;
+      const clean = sanitizeEmailHtml(settings.email_body);
+      if (editorRef.current.innerHTML !== clean) {
+        editorRef.current.innerHTML = clean;
       }
     }
   }, [activeTab, rawHtmlMode]);
@@ -170,7 +242,7 @@ export function SettingsModal({
     document.execCommand(cmd, false, value);
     setSettings((prev) => ({
       ...prev,
-      email_body: editorRef.current?.innerHTML || prev.email_body,
+      email_body: sanitizeEmailHtml(editorRef.current?.innerHTML || prev.email_body),
     }));
   };
 
@@ -184,7 +256,7 @@ export function SettingsModal({
       document.execCommand("insertText", false, variable);
       setSettings((prev) => ({
         ...prev,
-        email_body: editorRef.current?.innerHTML || prev.email_body,
+        email_body: sanitizeEmailHtml(editorRef.current?.innerHTML || prev.email_body),
       }));
     }
   };
@@ -195,10 +267,23 @@ export function SettingsModal({
       if (!appDataExists) {
         await mkdir("", { baseDir: BaseDirectory.AppData, recursive: true });
       }
-      await writeTextFile("settings.json", JSON.stringify(settings, null, 2), {
-        baseDir: BaseDirectory.AppData,
+
+      const sanitizedSettings: AppSettings = {
+        ...settings,
+        email_body: sanitizeEmailHtml(settings.email_body),
+      };
+
+      await invoke("save_gmail_password", {
+        appPassword: sanitizedSettings.gmail_app_password,
       });
-      onSaved(settings);
+
+      await writeTextFile(
+        "settings.json",
+        JSON.stringify(stripPasswordForDisk(sanitizedSettings), null, 2),
+        { baseDir: BaseDirectory.AppData }
+      );
+
+      onSaved(sanitizedSettings);
       onClose();
     } catch (err: any) {
       alert("Failed to save settings: " + (err.message || String(err)));
@@ -212,10 +297,20 @@ export function SettingsModal({
         filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg"] }],
       });
       if (selected && typeof selected === "string") {
-        setSettings((prev) => ({ ...prev, signature_path: selected }));
+        const appDataExists = await exists("", { baseDir: BaseDirectory.AppData });
+        if (!appDataExists) {
+          await mkdir("", { baseDir: BaseDirectory.AppData, recursive: true });
+        }
+
+        const ext = selected.toLowerCase().endsWith(".png") ? "png" : "jpg";
+        const storedFileName = `signature.${ext}`;
+        const bytes = await readFile(selected);
+        await writeFile(storedFileName, bytes, { baseDir: BaseDirectory.AppData });
+        const fullAppDataPath = await join(await appDataDir(), storedFileName);
+        setSettings((prev) => ({ ...prev, signature_path: fullAppDataPath }));
       }
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      onNotify("Could not import signature image: " + (err.message || String(err)), true);
     }
   };
 
@@ -265,33 +360,20 @@ export function SettingsModal({
     }
   };
 
-  const checkForUpdates = async () => {
+  const handleManualUpdateCheck = async () => {
     try {
       setCheckingUpdate(true);
       setUpdateMsg(null);
-      const response = await fetch(
-        "https://api.github.com/repos/RhythmicDias/SmartReferral/releases/latest"
-      );
-      if (!response.ok) {
-        throw new Error("Failed to fetch latest release.");
-      }
-      const data = await response.json();
-      const latestVersion = data.tag_name;
-      const currentVersion = "v1.0.61";
-
-      if (latestVersion && latestVersion !== currentVersion) {
-        if (
-          window.confirm(
-            `A new version (${latestVersion}) is available! Current: ${currentVersion}.\n\nOpen GitHub to download?`
-          )
-        ) {
-          await openBrowser(data.html_url);
-        }
-      } else {
-        setUpdateMsg(`Up to date (${currentVersion}).`);
-      }
-    } catch {
-      setUpdateMsg("Could not check for updates. Verify internet connection or repository access.");
+      const msg = await checkAndPromptUpdate({
+        silentIfCurrent: false,
+        onStatus: (statusText, isErr) => {
+          setUpdateMsg(statusText);
+          onNotify(statusText, isErr);
+        },
+      });
+      if (msg) setUpdateMsg(msg);
+    } catch (err: any) {
+      setUpdateMsg("Update check failed: " + (err.message || String(err)));
     } finally {
       setCheckingUpdate(false);
     }
@@ -517,7 +599,7 @@ export function SettingsModal({
           {activeTab === "gmail" && (
             <>
               <div className="settings-section">
-                <div className="settings-section-title">Gmail Account (SMTP)</div>
+                <div className="settings-section-title">Gmail Account (SMTP &middot; OS Keychain)</div>
                 <div className="settings-row-2">
                   <div className="field-item">
                     <label className="micro-label">Sender Gmail ID</label>
@@ -537,7 +619,7 @@ export function SettingsModal({
                       <input
                         className="settings-input"
                         type={showPassword ? "text" : "password"}
-                        placeholder="16-character App Password"
+                        placeholder="Stored securely in OS Keychain"
                         value={settings.gmail_app_password}
                         onChange={(e) =>
                           setSettings((prev) => ({
@@ -566,7 +648,7 @@ export function SettingsModal({
                   }}
                 >
                   <span className="helper-text">
-                    Requires 2-Step Verification &amp; a{" "}
+                    Saved in native OS Keychain (never written to plaintext JSON). Get a{" "}
                     <button
                       type="button"
                       className="inline-link"
@@ -725,7 +807,7 @@ export function SettingsModal({
                         onChange={(e) =>
                           setSettings((prev) => ({ ...prev, email_body: e.target.value }))
                         }
-                        placeholder="<p>Dear <strong>{referred_to}</strong> Team,</p>..."
+                        placeholder="<p>Dear Team,</p>..."
                       />
                     ) : (
                       <div
@@ -780,7 +862,8 @@ export function SettingsModal({
               >
                 <div style={{ fontWeight: 700, fontSize: "0.9rem" }}>SmartReferral v1.0.61</div>
                 <div className="helper-text">
-                  Standalone clinical referral generator &amp; EMR PDF merger for Neuropedia.
+                  Offline-first clinical referral generator &amp; EMR PDF merger for Windows &amp;
+                  macOS. Automatic update check runs on startup.
                 </div>
                 <div className="helper-text">
                   &copy; {new Date().getFullYear()} Neuropedia &middot; Developed by{" "}
@@ -798,10 +881,10 @@ export function SettingsModal({
                 <button
                   type="button"
                   className="btn btn-outline btn-sm"
-                  onClick={checkForUpdates}
+                  onClick={handleManualUpdateCheck}
                   disabled={checkingUpdate}
                 >
-                  {checkingUpdate ? "Checking..." : "Check for Updates"}
+                  {checkingUpdate ? "Checking..." : "Check & Download Update"}
                 </button>
                 {updateMsg && <span className="helper-text">{updateMsg}</span>}
               </div>
