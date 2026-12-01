@@ -359,7 +359,7 @@ footer a:hover{color:var(--ink)}
       var tag=rel.tag_name||"v1.1.0";
       rel.assets.forEach(function(a){
         var n=(a.name||"").toLowerCase(),u=a.browser_download_url;
-        if(!u)return;
+        if(!u||u.indexOf("https://github.com/RhythmicDias/SmartReferral/releases/download/")!==0)return;
         if(n.endsWith("-setup.exe")||n.endsWith(".exe")){
           var exe=document.getElementById("dl-win-exe"),fw=document.getElementById("ft-win");
           if(exe){exe.href=u;exe.textContent="Download "+tag+" (.exe)"}

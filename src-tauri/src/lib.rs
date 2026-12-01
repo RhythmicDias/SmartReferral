@@ -6,9 +6,12 @@ use lettre::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::Manager;
 use zeroize::Zeroizing;
 
 const KEYRING_SERVICE: &str = "com.neuropedia.smartreferral";
@@ -17,10 +20,13 @@ const GITHUB_LATEST_RELEASE_API: &str =
     "https://api.github.com/repos/RhythmicDias/SmartReferral/releases/latest";
 const ALLOWED_RELEASE_DOWNLOAD_PREFIX: &str =
     "https://github.com/RhythmicDias/SmartReferral/releases/download/";
+const MAX_ATTACHMENT_BYTES: u64 = 60 * 1024 * 1024;
+const MAX_INSTALLER_BYTES: usize = 150 * 1024 * 1024;
 
 #[derive(Deserialize)]
 pub struct SendEmailPayload {
     pub gmail_user: String,
+    #[serde(default)]
     pub gmail_app_password: String,
     pub to: Vec<String>,
     pub cc: Vec<String>,
@@ -65,7 +71,7 @@ fn keyring_entry() -> Result<Entry, String> {
 }
 
 #[tauri::command]
-fn save_gmail_password(mut app_password: String) -> Result<(), String> {
+fn save_gmail_password(mut app_password: String, #[allow(unused)] clear: Option<bool>) -> Result<bool, String> {
     let raw_guard = Zeroizing::new(std::mem::take(&mut app_password));
     let entry = keyring_entry()?;
     let clean: Zeroizing<String> = Zeroizing::new(
@@ -75,24 +81,39 @@ fn save_gmail_password(mut app_password: String) -> Result<(), String> {
             .collect(),
     );
 
-    if clean.is_empty() {
+    if clear.unwrap_or(false) {
         match entry.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(false),
             Err(e) => Err(format!("Failed to clear stored credential: {}", e)),
         }
-    } else {
+    } else if !clean.is_empty() {
         entry
             .set_password(&clean)
-            .map_err(|e| format!("Failed to store Gmail App Password in OS keychain: {}", e))
+            .map_err(|e| format!("Failed to store Gmail App Password in OS keychain: {}", e))?;
+        Ok(true)
+    } else {
+        has_gmail_password()
     }
 }
 
 #[tauri::command]
-fn get_gmail_password() -> Result<String, String> {
+fn has_gmail_password() -> Result<bool, String> {
     let entry = keyring_entry()?;
     match entry.get_password() {
-        Ok(pw) => Ok(pw),
-        Err(keyring::Error::NoEntry) => Ok(String::new()),
+        Ok(pw) => {
+            let guard = Zeroizing::new(pw);
+            Ok(!guard.trim().is_empty())
+        }
+        Err(keyring::Error::NoEntry) => Ok(false),
+        Err(e) => Err(format!("Failed to query OS keychain: {}", e)),
+    }
+}
+
+fn read_keychain_password() -> Result<Zeroizing<String>, String> {
+    let entry = keyring_entry()?;
+    match entry.get_password() {
+        Ok(pw) => Ok(Zeroizing::new(pw)),
+        Err(keyring::Error::NoEntry) => Ok(Zeroizing::new(String::new())),
         Err(e) => Err(format!("Failed to read OS keychain: {}", e)),
     }
 }
@@ -103,7 +124,7 @@ fn resolve_app_password(provided: &str) -> Result<Zeroizing<String>, String> {
     if !clean.is_empty() {
         return Ok(clean);
     }
-    Ok(Zeroizing::new(get_gmail_password()?))
+    read_keychain_password()
 }
 
 fn looks_like_html(s: &str) -> bool {
@@ -113,6 +134,30 @@ fn looks_like_html(s: &str) -> bool {
         "<ul", "<ol", "<li", "<table", "<h1", "<h2", "<h3", "<a ",
     ];
     TAGS.iter().any(|t| lower.contains(t))
+}
+
+fn validate_safe_email_html(body: &str) -> Result<(), String> {
+    let compact: String = body
+        .chars()
+        .filter(|c| !c.is_ascii_control() && !c.is_whitespace())
+        .collect::<String>()
+        .to_ascii_lowercase();
+
+    const FORBIDDEN: [&str; 9] = [
+        "<script",
+        "<iframe",
+        "<object",
+        "<embed",
+        "<svg",
+        "javascript:",
+        "vbscript:",
+        "data:text/html",
+        "onerror=",
+    ];
+    if FORBIDDEN.iter().any(|pat| compact.contains(pat)) {
+        return Err("Blocked unsafe HTML content in email body.".to_string());
+    }
+    Ok(())
 }
 
 fn normalize_html_body(body: &str) -> String {
@@ -184,6 +229,48 @@ fn build_gmail_mailer(
         })
 }
 
+fn validate_referral_attachment_in_dir(
+    attachment_path: &Path,
+    allowed_dir: &Path,
+) -> Result<(PathBuf, String), String> {
+    let sym_meta = std::fs::symlink_metadata(attachment_path)
+        .map_err(|_| "Referral PDF attachment does not exist.".to_string())?;
+
+    if sym_meta.file_type().is_symlink() || !sym_meta.is_file() {
+        return Err("Attachment must be a regular PDF file (symlinks are not permitted).".to_string());
+    }
+
+    if sym_meta.len() == 0 || sym_meta.len() > MAX_ATTACHMENT_BYTES {
+        return Err("Attachment PDF size is invalid or exceeds the 60 MB safety limit.".to_string());
+    }
+
+    let canon_file = std::fs::canonicalize(attachment_path)
+        .map_err(|_| "Failed to resolve attachment path.".to_string())?;
+    let canon_dir = std::fs::canonicalize(allowed_dir)
+        .map_err(|_| "Failed to resolve Downloads directory.".to_string())?;
+
+    if canon_file.parent() != Some(canon_dir.as_path()) {
+        return Err(
+            "Security Error: Only generated referral PDFs inside your Downloads folder may be attached."
+                .to_string(),
+        );
+    }
+
+    let file_name = canon_file
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(str::to_string)
+        .ok_or_else(|| "Invalid attachment filename.".to_string())?;
+
+    if !file_name.starts_with("Referral_") || !file_name.to_ascii_lowercase().ends_with(".pdf") {
+        return Err(
+            "Security Error: Attachment must be a generated Referral_*.pdf file.".to_string(),
+        );
+    }
+
+    Ok((canon_file, file_name))
+}
+
 #[tauri::command]
 async fn test_gmail_connection(
     gmail_user: String,
@@ -204,8 +291,27 @@ async fn test_gmail_connection(
 }
 
 #[tauri::command]
-async fn send_referral_email(mut payload: SendEmailPayload) -> Result<String, String> {
-    let password_guard = Zeroizing::new(std::mem::take(&mut payload.gmail_app_password));
+async fn send_referral_email(
+    app: tauri::AppHandle,
+    mut payload: SendEmailPayload,
+) -> Result<String, String> {
+    let downloads_dir = app
+        .path()
+        .download_dir()
+        .map_err(|_| "Could not resolve system Downloads folder.".to_string())?;
+
+    send_referral_email_with_dir(payload.gmail_app_password.split_off(0), payload, &downloads_dir)
+        .await
+}
+
+async fn send_referral_email_with_dir(
+    raw_password: String,
+    payload: SendEmailPayload,
+    allowed_downloads_dir: &Path,
+) -> Result<String, String> {
+    let password_guard = Zeroizing::new(raw_password);
+
+    validate_safe_email_html(&payload.body)?;
 
     let from_mailbox: Mailbox = payload
         .gmail_user
@@ -261,14 +367,13 @@ async fn send_referral_email(mut payload: SendEmailPayload) -> Result<String, St
         return Err("Select at least one recipient in To, CC, or BCC.".to_string());
     }
 
-    let pdf_bytes = std::fs::read(&payload.attachment_path)
-        .map_err(|e| format!("Failed to read generated PDF attachment: {}", e))?;
+    let (canon_pdf_path, filename) = validate_referral_attachment_in_dir(
+        Path::new(&payload.attachment_path),
+        allowed_downloads_dir,
+    )?;
 
-    let filename = Path::new(&payload.attachment_path)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("Referral.pdf")
-        .to_string();
+    let pdf_bytes = std::fs::read(&canon_pdf_path)
+        .map_err(|e| format!("Failed to read generated PDF attachment: {}", e))?;
 
     let pdf_content_type =
         ContentType::parse("application/pdf").map_err(|e| format!("MIME type error: {}", e))?;
@@ -478,42 +583,81 @@ fn compute_sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
+/// Fail-closed SHA-256 verification: requires a valid 64-hex expected digest and rejects mismatches or missing digests.
 fn verify_installer_sha256(bytes: &[u8], expected_sha256: Option<&str>) -> Result<(), String> {
-    if let Some(expected) = expected_sha256.map(str::trim).filter(|s| !s.is_empty()) {
-        let normalized = expected
-            .strip_prefix("sha256:")
-            .unwrap_or(expected)
-            .to_ascii_lowercase();
-        if normalized.len() != 64 || !normalized.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Err("Invalid expected SHA-256 digest format.".to_string());
-        }
-        let actual = compute_sha256_hex(bytes);
-        if actual != normalized {
-            return Err(
-                "Security Error: Downloaded installer failed SHA-256 integrity verification."
-                    .to_string(),
-            );
-        }
+    let expected = expected_sha256
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            "Security Error: Missing SHA-256 checksum for update installer; refusing unverified execution."
+                .to_string()
+        })?;
+
+    let normalized = expected
+        .strip_prefix("sha256:")
+        .unwrap_or(expected)
+        .to_ascii_lowercase();
+
+    if normalized.len() != 64 || !normalized.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("Invalid expected SHA-256 digest format.".to_string());
+    }
+
+    let actual = compute_sha256_hex(bytes);
+    if actual != normalized {
+        return Err(
+            "Security Error: Downloaded installer failed SHA-256 integrity verification."
+                .to_string(),
+        );
     }
     Ok(())
 }
 
+fn is_allowed_github_redirect_host(host: &str) -> bool {
+    let lower = host.to_ascii_lowercase();
+    lower == "github.com" || lower.ends_with(".githubusercontent.com")
+}
+
+fn build_pinned_github_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
+    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.error("Too many HTTP redirects.");
+        }
+        let url = attempt.url();
+        if url.scheme() != "https" {
+            return attempt.error("Blocked non-HTTPS redirect during update.");
+        }
+        match url.host_str() {
+            Some(host) if is_allowed_github_redirect_host(host) => attempt.follow(),
+            _ => attempt.error("Blocked redirect to untrusted external host."),
+        }
+    });
+
+    reqwest::Client::builder()
+        .user_agent(format!("SmartReferral/{}", env!("CARGO_PKG_VERSION")))
+        .redirect(redirect_policy)
+        .timeout(Duration::from_secs(timeout_secs))
+        .build()
+        .map_err(|e| format!("HTTP client error: {}", e))
+}
+
 fn purge_temp_updates_in(dir: &Path) {
-    if dir.is_dir() {
-        let _ = std::fs::remove_dir_all(dir);
+    if let Ok(meta) = std::fs::symlink_metadata(dir) {
+        if !meta.file_type().is_symlink() && meta.is_dir() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 }
 
 #[tauri::command]
-async fn check_for_update() -> Result<UpdateCheckResult, String> {
+async fn check_for_update(app: tauri::AppHandle) -> Result<UpdateCheckResult, String> {
+    // Purge both legacy shared temp folder and private per-user update staging folder
     purge_temp_updates_in(&std::env::temp_dir().join("SmartReferral_Updates"));
+    if let Ok(local_data) = app.path().app_local_data_dir() {
+        purge_temp_updates_in(&local_data.join("updates"));
+    }
 
     let current_version = env!("CARGO_PKG_VERSION").to_string();
-    let client = reqwest::Client::builder()
-        .user_agent(format!("SmartReferral/{}", current_version))
-        .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|e| format!("HTTP client error: {}", e))?;
+    let client = build_pinned_github_client(15)?;
 
     let resp = client
         .get(GITHUB_LATEST_RELEASE_API)
@@ -555,7 +699,6 @@ async fn check_for_update() -> Result<UpdateCheckResult, String> {
         .as_ref()
         .and_then(|a| extract_sha256_from_digest(&a.digest));
 
-    // Fallback to SHA256SUMS.txt asset if GitHub asset.digest is not populated
     if asset_sha256.is_none() {
         if let Some(ref target_asset) = chosen {
             if let Some(sums_asset) = release
@@ -609,21 +752,66 @@ fn validate_update_download(asset_url: &str, asset_name: &str) -> Result<String,
     Ok(safe_name.to_string())
 }
 
+fn stage_verified_installer_exclusively(
+    base_dir: &Path,
+    safe_name: &str,
+    verified_bytes: &[u8],
+) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(base_dir)
+        .map_err(|e| format!("Failed to prepare private update directory: {}", e))?;
+
+    let base_meta = std::fs::symlink_metadata(base_dir)
+        .map_err(|e| format!("Failed to inspect private update directory: {}", e))?;
+    if base_meta.file_type().is_symlink() {
+        return Err("Security Error: Refusing symlinked update directory.".to_string());
+    }
+
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let run_dir = base_dir.join(format!("run_{}_{}", std::process::id(), nonce));
+    std::fs::create_dir(&run_dir)
+        .map_err(|e| format!("Failed to create isolated staging directory: {}", e))?;
+
+    let dest_path = run_dir.join(safe_name);
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&dest_path)
+        .map_err(|e| format!("Failed to create exclusive installer file: {}", e))?;
+
+    file.write_all(verified_bytes)
+        .and_then(|_| file.sync_all())
+        .map_err(|e| format!("Failed to write verified installer: {}", e))?;
+
+    Ok(dest_path)
+}
+
 #[tauri::command]
 async fn download_and_install_update(
+    app: tauri::AppHandle,
     asset_url: String,
     asset_name: String,
     expected_sha256: Option<String>,
 ) -> Result<String, String> {
     let safe_name = validate_update_download(&asset_url, &asset_name)?;
+    // Fail fast before downloading if checksum is missing or malformed
+    if expected_sha256
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_none()
+    {
+        return Err(
+            "Security Error: Missing SHA-256 checksum for update installer; refusing unverified download."
+                .to_string(),
+        );
+    }
 
-    let client = reqwest::Client::builder()
-        .user_agent(format!("SmartReferral/{}", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(180))
-        .build()
-        .map_err(|e| format!("HTTP client error: {}", e))?;
+    let client = build_pinned_github_client(180)?;
 
-    let resp = client
+    let mut resp = client
         .get(&asset_url)
         .send()
         .await
@@ -633,21 +821,34 @@ async fn download_and_install_update(
         return Err(format!("Download failed with HTTP {}", resp.status()));
     }
 
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| format!("Interrupted while downloading installer: {}", e))?;
+    if let Some(len) = resp.content_length() {
+        if len > MAX_INSTALLER_BYTES as u64 {
+            return Err("Installer exceeds maximum 150 MB safety limit.".to_string());
+        }
+    }
 
-    // Verify SHA-256 digest in memory BEFORE writing anything to disk
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("Interrupted while downloading installer: {}", e))?
+    {
+        if bytes.len().saturating_add(chunk.len()) > MAX_INSTALLER_BYTES {
+            return Err("Installer exceeds maximum 150 MB safety limit.".to_string());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+
+    // Verify mandatory SHA-256 digest in memory BEFORE writing anything to disk
     verify_installer_sha256(&bytes, expected_sha256.as_deref())?;
 
-    let update_dir = std::env::temp_dir().join("SmartReferral_Updates");
-    std::fs::create_dir_all(&update_dir)
-        .map_err(|e| format!("Failed to create temporary update folder: {}", e))?;
+    let private_updates_base = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| "Could not resolve private AppLocalData directory.".to_string())?
+        .join("updates");
 
-    let dest_path = update_dir.join(&safe_name);
-    std::fs::write(&dest_path, &bytes)
-        .map_err(|e| format!("Failed to write installer to disk: {}", e))?;
+    let dest_path = stage_verified_installer_exclusively(&private_updates_base, &safe_name, &bytes)?;
 
     #[cfg(target_os = "windows")]
     {
@@ -682,7 +883,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             save_gmail_password,
-            get_gmail_password,
+            has_gmail_password,
             test_gmail_connection,
             send_referral_email,
             load_system_font,
@@ -716,7 +917,7 @@ mod tests {
     }
 
     #[test]
-    fn normalizes_plain_and_html_bodies() {
+    fn normalizes_and_guards_html_bodies() {
         let from_plain = normalize_html_body("Line 1\nLine 2 & <tag>");
         assert!(from_plain.contains("Line 1<br>Line 2 &amp; &lt;tag&gt;"));
 
@@ -726,6 +927,10 @@ mod tests {
             strip_html_to_plain("<p>Dear <b>Team</b>,<br>Thanks</p>"),
             "Dear Team,\nThanks"
         );
+
+        assert!(validate_safe_email_html("<p>Safe body</p>").is_ok());
+        assert!(validate_safe_email_html("<a href=\"java\tscript:alert(1)\">x</a>").is_err());
+        assert!(validate_safe_email_html("<script>alert(1)</script>").is_err());
     }
 
     #[test]
@@ -763,29 +968,62 @@ mod tests {
     }
 
     #[test]
-    fn verifies_sha256_integrity_and_purges_temp_dir() {
+    fn enforces_fail_closed_sha256_redirect_hosts_and_exclusive_staging() {
         let payload = b"SmartReferral-installer-binary";
         let valid_hash = compute_sha256_hex(payload);
 
+        // Fail-closed: None and empty string MUST be rejected
+        assert!(verify_installer_sha256(payload, None).is_err());
+        assert!(verify_installer_sha256(payload, Some("")).is_err());
+        assert!(verify_installer_sha256(payload, Some("   ")).is_err());
+
         assert!(verify_installer_sha256(payload, Some(&valid_hash)).is_ok());
         assert!(verify_installer_sha256(payload, Some(&format!("sha256:{}", valid_hash))).is_ok());
-        assert!(verify_installer_sha256(
-            b"tampered-installer-binary",
-            Some(&valid_hash)
-        )
-        .is_err());
+        assert!(verify_installer_sha256(b"tampered-installer-binary", Some(&valid_hash)).is_err());
 
-        let sums = format!("{}  SmartReferral_1.0.62_x64.msi\n", valid_hash);
-        assert_eq!(
-            parse_sha256sums_for_file(&sums, "SmartReferral_1.0.62_x64.msi").unwrap(),
-            valid_hash
-        );
+        assert!(is_allowed_github_redirect_host("github.com"));
+        assert!(is_allowed_github_redirect_host(
+            "objects.githubusercontent.com"
+        ));
+        assert!(!is_allowed_github_redirect_host("evil-github.com"));
+        assert!(!is_allowed_github_redirect_host("evil.example.org"));
 
-        let temp_test_dir = std::env::temp_dir().join("SmartReferral_Updates_TestPurge");
-        std::fs::create_dir_all(&temp_test_dir).unwrap();
-        std::fs::write(temp_test_dir.join("stale.msi"), b"old").unwrap();
-        purge_temp_updates_in(&temp_test_dir);
-        assert!(!temp_test_dir.exists());
+        let temp_base = std::env::temp_dir().join("SmartReferral_ExclusiveStage_Test");
+        purge_temp_updates_in(&temp_base);
+        let staged =
+            stage_verified_installer_exclusively(&temp_base, "SmartReferral_1.1.0_x64.msi", payload)
+                .unwrap();
+        assert!(staged.is_file());
+        purge_temp_updates_in(&temp_base);
+        assert!(!temp_base.exists());
+    }
+
+    #[test]
+    fn blocks_arbitrary_attachment_paths_outside_downloads_referral_prefix() {
+        let sandbox = std::env::temp_dir().join("SmartReferral_AttachmentScope_Test");
+        let outside = std::env::temp_dir().join("SmartReferral_OutsideSecret_Test");
+        purge_temp_updates_in(&sandbox);
+        purge_temp_updates_in(&outside);
+        std::fs::create_dir_all(&sandbox).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+
+        let legit_pdf = sandbox.join("Referral_Test_Patient.pdf");
+        let wrong_prefix = sandbox.join("secret_notes.pdf");
+        let wrong_ext = sandbox.join("Referral_Test.txt");
+        let outside_file = outside.join("Referral_Outside.pdf");
+
+        std::fs::write(&legit_pdf, b"%PDF-1.4 mock").unwrap();
+        std::fs::write(&wrong_prefix, b"%PDF-1.4 mock").unwrap();
+        std::fs::write(&wrong_ext, b"secret").unwrap();
+        std::fs::write(&outside_file, b"%PDF-1.4 mock").unwrap();
+
+        assert!(validate_referral_attachment_in_dir(&legit_pdf, &sandbox).is_ok());
+        assert!(validate_referral_attachment_in_dir(&wrong_prefix, &sandbox).is_err());
+        assert!(validate_referral_attachment_in_dir(&wrong_ext, &sandbox).is_err());
+        assert!(validate_referral_attachment_in_dir(&outside_file, &sandbox).is_err());
+
+        purge_temp_updates_in(&sandbox);
+        purge_temp_updates_in(&outside);
     }
 
     #[test]
@@ -811,34 +1049,44 @@ mod tests {
     }
 
     #[test]
-    fn rejects_send_without_recipients() {
-        let err = tauri::async_runtime::block_on(send_referral_email(SendEmailPayload {
-            gmail_user: "doctor@gmail.com".into(),
-            gmail_app_password: "abcdefghijklmnop".into(),
-            to: vec![],
-            cc: vec!["   ".into()],
-            bcc: vec![],
-            subject: "Referral".into(),
-            body: "Attached".into(),
-            attachment_path: "nonexistent.pdf".into(),
-        }))
-        .unwrap_err();
-        assert!(err.contains("Select at least one recipient"));
-    }
+    fn rejects_send_without_recipients_or_invalid_addresses() {
+        let sandbox = std::env::temp_dir().join("SmartReferral_EmailGuard_Test");
+        std::fs::create_dir_all(&sandbox).unwrap();
 
-    #[test]
-    fn rejects_invalid_recipient_address() {
-        let err = tauri::async_runtime::block_on(send_referral_email(SendEmailPayload {
-            gmail_user: "doctor@gmail.com".into(),
-            gmail_app_password: "abcdefghijklmnop".into(),
-            to: vec!["not-an-email".into()],
-            cc: vec![],
-            bcc: vec![],
-            subject: "Referral".into(),
-            body: "Attached".into(),
-            attachment_path: "nonexistent.pdf".into(),
-        }))
+        let err_empty = tauri::async_runtime::block_on(send_referral_email_with_dir(
+            "abcdefghijklmnop".into(),
+            SendEmailPayload {
+                gmail_user: "doctor@gmail.com".into(),
+                gmail_app_password: String::new(),
+                to: vec![],
+                cc: vec!["   ".into()],
+                bcc: vec![],
+                subject: "Referral".into(),
+                body: "<p>Attached</p>".into(),
+                attachment_path: "nonexistent.pdf".into(),
+            },
+            &sandbox,
+        ))
         .unwrap_err();
-        assert!(err.contains("Invalid To address"));
+        assert!(err_empty.contains("Select at least one recipient"));
+
+        let err_invalid = tauri::async_runtime::block_on(send_referral_email_with_dir(
+            "abcdefghijklmnop".into(),
+            SendEmailPayload {
+                gmail_user: "doctor@gmail.com".into(),
+                gmail_app_password: String::new(),
+                to: vec!["not-an-email".into()],
+                cc: vec![],
+                bcc: vec![],
+                subject: "Referral".into(),
+                body: "<p>Attached</p>".into(),
+                attachment_path: "nonexistent.pdf".into(),
+            },
+            &sandbox,
+        ))
+        .unwrap_err();
+        assert!(err_invalid.contains("Invalid To address"));
+
+        purge_temp_updates_in(&sandbox);
     }
 }

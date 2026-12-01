@@ -26,8 +26,12 @@ export async function checkAndPromptUpdate(options: {
       return null;
     }
 
-    const actionLabel = info.asset_url
-      ? `Download & install (${info.asset_name}) now?`
+    const canVerifiedAutoInstall = Boolean(
+      info.asset_url && info.asset_name && info.asset_sha256
+    );
+
+    const actionLabel = canVerifiedAutoInstall
+      ? `Download, verify SHA-256 & install (${info.asset_name}) now?`
       : "Open GitHub release page to download?";
 
     const notesSnippet = info.release_notes
@@ -44,14 +48,14 @@ export async function checkAndPromptUpdate(options: {
       return `Update ${info.latest_version} available.`;
     }
 
-    if (info.asset_url && info.asset_name) {
+    if (canVerifiedAutoInstall && info.asset_url && info.asset_name && info.asset_sha256) {
       options.onStatus?.(`Downloading & verifying ${info.asset_name}...`, false);
       await invoke<string>("download_and_install_update", {
         assetUrl: info.asset_url,
         assetName: info.asset_name,
         expectedSha256: info.asset_sha256,
       });
-      const doneMsg = `Verified installer (${info.asset_name}) and launched setup.`;
+      const doneMsg = `Verified SHA-256 (${info.asset_name}) and launched setup.`;
       options.onStatus?.(doneMsg, false);
       return doneMsg;
     }

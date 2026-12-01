@@ -4,48 +4,51 @@ import pdfWorker from "pdfjs-dist/build/pdf.worker.mjs?url";
 import { readFile } from "@tauri-apps/plugin-fs";
 import { FormData } from "../App";
 
-// Set worker source for pdfjs-dist using Vite's ?url syntax
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
 
+const MAX_PDF_BYTES = 50 * 1024 * 1024;
+const MAX_SCAN_PAGES = 25;
+
 export async function extractInfoFromReport(filePath: string): Promise<Partial<FormData>> {
+  const fileBytes = await readFile(filePath);
+  if (fileBytes.byteLength > MAX_PDF_BYTES) {
+    throw new Error("EMR PDF exceeds the 50 MB safety limit.");
+  }
+
+  const loadingTask = pdfjsLib.getDocument({ data: fileBytes });
+  const pdf = await loadingTask.promise;
+
   try {
-    // Read the PDF file into a byte array using Tauri FS
-    const fileBytes = await readFile(filePath);
-    
-    const loadingTask = pdfjsLib.getDocument({ data: fileBytes });
-    const pdf = await loadingTask.promise;
-    
     let fullText = "";
-    // Extract text from all pages
-    for (let i = 1; i <= pdf.numPages; i++) {
+    const pagesToRead = Math.min(pdf.numPages, MAX_SCAN_PAGES);
+
+    for (let i = 1; i <= pagesToRead; i++) {
       const page = await pdf.getPage(i);
       const textContent = await page.getTextContent();
       const pageText = textContent.items.map((item: any) => item.str).join(" ");
       fullText += pageText + "\n";
     }
 
-    // Clean up non-printable characters (similar to python's char.isprintable())
     fullText = fullText.replace(/[^\x20-\x7E\n]/g, "");
 
-    const patterns = {
-      name: /(?:Patient Name|Name|FULL NAME)[:\s]+([A-Za-z\s]+?)(?:\s+Nationality|\s+DOB|\s+Date of Birth|$)/i,
-      dob: /(?:DOB|Date of Birth:)[:\s]+(\d{1,2}[-/]\d{1,2}[-/]\d{2,4})/i,
-      mrn: /(?:MRN|Patient ID|File\s?#)[:\s]+(\d+)/i,
-      age: /Age[:\s]+(\d+)/i,
-      gender: /(?:Gender|Sex)[:\s]+(Male|Female|M|F)/i,
-      doctor: /(?:Consultant|Referring Physician|Consulted Dr)[:\s]+(Dr\.?\s[A-Za-z\s\d,]+?)(?:\s+Visit Date|\n|$)/i,
-      nationality: /Nationality[:\s]+([A-Za-z\s]+?)(?=\s*MRN|\s*DOB|\n|$)/i,
-      visit_date: /Visit Date & Time[:\s]+(\d{1,2}\/\d{1,2}\/\d{4}\s\d{2}:\d{2})/i,
-      insurance: /Insurance Company[:\s]+(.*?)(?=\s+Network Name:|\n|$)/i,
-      contact_email: /Email Id[:\s]+([a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+)/i
+    // Bounded single-line linear patterns (prevents O(N^2) ReDoS backtracking on large reports)
+    const patterns: Record<string, RegExp> = {
+      name: /(?:Patient Name|FULL NAME|\bName)[: \t]+([A-Za-z][A-Za-z \t.'-]{0,90}?)(?=[ \t]+(?:Nationality|DOB|Date of Birth|MRN|Patient ID)\b|\n|$)/i,
+      dob: /(?:DOB|Date of Birth)[: \t]+(\d{1,2}[-/]\d{1,2}[-/]\d{2,4})/i,
+      mrn: /(?:MRN|Patient ID|File[ \t]?#)[: \t]+(\d{1,24})/i,
+      age: /\bAge[: \t]+(\d{1,3})\b/i,
+      gender: /(?:Gender|Sex)[: \t]+(Male|Female|M|F)\b/i,
+      doctor: /(?:Consultant|Referring Physician|Consulted Dr)[: \t]+(Dr\.?[ \t][A-Za-z0-9 ,.'-]{1,90}?)(?=[ \t]+Visit Date|\n|$)/i,
+      nationality: /Nationality[: \t]+([A-Za-z][A-Za-z \t-]{0,50}?)(?=[ \t]*(?:MRN|DOB)\b|\n|$)/i,
+      visit_date: /Visit Date & Time[: \t]+(\d{1,2}\/\d{1,2}\/\d{4}[ \t]+\d{2}:\d{2})/i,
+      insurance: /Insurance Company[: \t]+([^\n]{1,120}?)(?=[ \t]+Network Name:|\n|$)/i,
+      contact_email: /Email Id[: \t]+([a-zA-Z0-9_.+-]{1,64}@[a-zA-Z0-9-]{1,63}\.[a-zA-Z0-9-.]{2,63})/i,
     };
 
     const extractedData: Record<string, string> = {};
-
     for (const [key, pattern] of Object.entries(patterns)) {
       const match = fullText.match(pattern);
       if (match && match[1]) {
-        // @ts-ignore
         extractedData[key] = match[1].trim();
       }
     }
@@ -55,8 +58,11 @@ export async function extractInfoFromReport(filePath: string): Promise<Partial<F
     if (extractedData.dob) mappedData.dob = extractedData.dob;
     if (extractedData.mrn) mappedData.patient_id = extractedData.mrn;
     if (extractedData.doctor) mappedData.clinician = extractedData.doctor;
-    
-    const ageSex = `${extractedData.age || ''} / ${extractedData.gender || ''}`.replace(/^\s*\/\s*|\s*\/\s*$/g, '');
+
+    const ageSex = `${extractedData.age || ""} / ${extractedData.gender || ""}`.replace(
+      /^\s*\/\s*|\s*\/\s*$/g,
+      ""
+    );
     if (ageSex) mappedData.age_sex = ageSex;
 
     if (extractedData.nationality) mappedData.nationality = extractedData.nationality;
@@ -67,8 +73,9 @@ export async function extractInfoFromReport(filePath: string): Promise<Partial<F
     if (extractedData.contact_email) mappedData.contact_email = extractedData.contact_email;
 
     return mappedData;
-
   } catch (error: any) {
-    throw new Error(error.message || "Failed to extract text from PDF report.");
+    throw new Error(error?.message || "Failed to extract text from PDF report.");
+  } finally {
+    await loadingTask.destroy();
   }
 }

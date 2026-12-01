@@ -203,7 +203,10 @@ function App() {
       return;
     }
 
-    if (!settings.gmail_user.trim() || !settings.gmail_app_password.trim()) {
+    if (
+      !settings.gmail_user.trim() ||
+      (!settings.gmail_app_password.trim() && !settings.has_saved_password)
+    ) {
       notify("Configure your Gmail ID and App Password in Settings → Gmail Integration.", true);
       setSettingsModalTab("gmail");
       return;
