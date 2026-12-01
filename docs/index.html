@@ -1,367 +1,384 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SmartReferral — Precision Clinical Referrals</title>
-  <meta
-    name="description"
-    content="Offline-first desktop referral synthesis, EMR PDF merging, and encrypted Gmail dispatch for Windows and macOS."
-  />
-  <link rel="icon" type="image/x-icon" href="./favicon.ico" />
-  <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png" />
-  <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
-    rel="stylesheet"
-  />
-  <link rel="stylesheet" href="./styles.css" />
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SmartReferral: One click. Referral form filled.</title>
+<meta name="description" content="SmartReferral reads the EMR PDF and fills in the referral form with one click. Cut each referral from 7 to 10 minutes down to under 1. Offline, private, for Windows and macOS.">
+<link rel="icon" type="image/x-icon" href="./favicon.ico">
+<link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#0d0e11; --panel:#16181d; --panel2:#1d2027; --line:#2a2d36;
+  --ink:#f5f5f1; --mute:#a3a7b2; --paper:#f5f5f1; --paper-ink:#14161a;
+  --warm:#f0c36d; --warm-bg:rgba(240,195,109,.16);
+  --r:22px; --max:1120px;
+  --font:"Inter","Avenir Next","Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif;
+}
+*{box-sizing:border-box;margin:0}
+html{scroll-behavior:smooth;scroll-padding-top:72px}
+body{background:var(--bg);color:var(--ink);font:400 17px/1.6 var(--font);-webkit-font-smoothing:antialiased}
+img{max-width:100%;height:auto;display:block}
+a{color:inherit}
+:focus-visible{outline:3px solid var(--warm);outline-offset:3px;border-radius:6px}
+.wrap{max-width:var(--max);margin:0 auto;padding:0 24px}
+section{padding:96px 0}
+h1,h2,h3{line-height:1.08;letter-spacing:-.02em;font-weight:700}
+h1{font-size:clamp(2.8rem,7vw,5.2rem)}
+h2{font-size:clamp(2rem,4.4vw,3.1rem);max-width:18ch}
+h3{font-size:1.25rem;letter-spacing:-.01em}
+p.lead{font-size:1.2rem;color:var(--mute);max-width:56ch}
+
+/* nav */
+nav{position:sticky;top:0;z-index:10;background:rgba(13,14,17,.88);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;align-items:center;gap:28px;height:64px}
+nav .brand{font-weight:700;text-decoration:none;font-size:1.1rem;margin-right:auto}
+nav a.l{color:var(--mute);text-decoration:none;font-size:.95rem}
+nav a.l:hover{color:var(--ink)}
+.btn{display:inline-block;padding:13px 24px;border-radius:999px;font-weight:600;text-decoration:none;font-size:1rem;border:1px solid var(--line);transition:transform .15s,background .15s}
+.btn:hover{transform:translateY(-1px)}
+.btn.main{background:var(--paper);color:var(--paper-ink);border-color:var(--paper)}
+.btn.ghost{background:transparent;color:var(--ink)}
+.btn.small{padding:9px 18px;font-size:.92rem}
+
+/* hero */
+.hero{padding:80px 0 56px}
+.hero .grid{display:grid;grid-template-columns:1.1fr .9fr;gap:56px;align-items:center}
+.hero p.lead{margin:24px 0 32px}
+.cta{display:flex;flex-wrap:wrap;gap:12px}
+.trust{margin-top:22px;color:var(--mute);font-size:.92rem}
+
+/* demo */
+.demo{background:var(--paper);color:var(--paper-ink);border-radius:var(--r);padding:26px;box-shadow:0 30px 80px rgba(0,0,0,.5)}
+.demo h3{font-size:1rem;margin-bottom:4px}
+.demo small{color:#5b6070;display:block;margin-bottom:16px;font-size:.85rem}
+.field{display:grid;grid-template-columns:100px 1fr;align-items:center;gap:12px;margin-bottom:9px;font-size:.92rem}
+.field span{color:#5b6070}
+.field output{display:block;min-height:40px;padding:9px 12px;border-radius:10px;border:1px dashed #c5c7ce;background:#fff;transition:background .4s,border-color .4s}
+.field output.on{background:#fbecc8;border:1px solid #e3b753}
+.demo button{margin-top:10px;width:100%;padding:14px;border-radius:12px;border:0;background:var(--paper-ink);color:#fff;font:600 1rem var(--font);cursor:pointer}
+.demo button:hover{background:#2a2e38}
+.demo .note{margin-top:12px;font-size:.82rem;color:#5b6070;min-height:1.3em}
+
+/* showcase */
+.shot{border-radius:var(--r);border:1px solid var(--line);overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.45)}
+.shot img{width:100%}
+
+/* problem */
+.problem .grid{display:grid;grid-template-columns:1fr 1fr;gap:56px;align-items:center}
+.problem p{color:var(--mute);margin-top:18px}
+.bars{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:32px}
+.bar{margin-bottom:26px}
+.bar:last-child{margin-bottom:0}
+.bar b{display:flex;justify-content:space-between;margin-bottom:10px;font-weight:600}
+.bar i{display:block;height:16px;border-radius:99px;background:var(--panel2);overflow:hidden}
+.bar i em{display:block;height:100%;border-radius:99px}
+.bar.old em{width:100%;background:#5a5f6e}
+.bar.new em{width:12%;background:var(--warm)}
+.bars .cap{margin-top:22px;color:var(--mute);font-size:.88rem}
+
+/* steps */
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:48px;counter-reset:s}
+.step{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:26px;counter-increment:s}
+.step::before{content:counter(s);display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--warm);color:#1a1405;font-weight:700;margin-bottom:18px}
+.step p{color:var(--mute);margin-top:8px;font-size:.97rem}
+
+/* bento */
+.bento{display:grid;grid-template-columns:repeat(6,1fr);gap:16px;margin-top:48px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:28px;overflow:hidden}
+.tile p{color:var(--mute);margin-top:8px;font-size:.97rem}
+.tile.a{grid-column:span 4;background:var(--paper);color:var(--paper-ink);border-color:var(--paper)}
+.tile.a p{color:#4a4f5c}
+.tile.b{grid-column:span 2}
+.tile.c,.tile.d,.tile.e{grid-column:span 2}
+.tile.f{grid-column:span 3}
+.tile.g{grid-column:span 3}
+.tile img{margin-top:20px;border-radius:12px;border:1px solid rgba(128,128,140,.3)}
+
+/* privacy */
+.privacy{background:var(--panel);border-block:1px solid var(--line)}
+.privacy ul{list-style:none;padding:0;margin-top:40px;display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.privacy li{background:var(--bg);border:1px solid var(--line);border-radius:var(--r);padding:26px}
+.privacy li p{color:var(--mute);margin-top:8px;font-size:.97rem}
+
+/* who */
+.who .cols{display:grid;grid-template-columns:repeat(3,1fr);gap:40px;margin-top:40px}
+.who p{color:var(--mute);margin-top:8px}
+
+/* download */
+.dl{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:44px}
+.dl .tile{padding:34px}
+.dl .dl-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+.dl-sub{margin-top:16px;font-size:.88rem;color:var(--mute)}
+.dl-sub a{text-decoration:underline;text-underline-offset:3px}
+
+/* faq */
+details{border-bottom:1px solid var(--line);padding:22px 0;max-width:760px}
+summary{cursor:pointer;font-weight:600;font-size:1.1rem;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";float:right;color:var(--warm);font-size:1.4rem;line-height:1}
+details[open] summary::after{content:"\2212"}
+details p{color:var(--mute);margin-top:12px;max-width:62ch}
+details a{color:var(--warm);text-decoration:underline;text-underline-offset:3px}
+
+footer{border-top:1px solid var(--line);padding:36px 0;color:var(--mute);font-size:.92rem}
+footer .wrap{display:flex;flex-wrap:wrap;gap:16px 28px;justify-content:space-between;align-items:center}
+footer .links{display:flex;flex-wrap:wrap;gap:8px 18px}
+footer a{text-decoration:none}
+footer a:hover{color:var(--ink)}
+
+@media (max-width:900px){
+  section{padding:72px 0}
+  .hero .grid,.problem .grid,.dl{grid-template-columns:1fr}
+  .steps{grid-template-columns:1fr 1fr}
+  .bento{grid-template-columns:1fr}
+  .tile.a,.tile.b,.tile.c,.tile.d,.tile.e,.tile.f,.tile.g{grid-column:auto}
+  .privacy ul,.who .cols{grid-template-columns:1fr}
+  nav a.l{display:none}
+}
+@media (max-width:520px){.steps{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+</style>
 </head>
 <body>
-  <div class="page-frame">
-    <!-- Top Minimal Navigation -->
-    <header class="top-nav" id="home">
-      <a href="#home" class="nav-brand">SmartReferral</a>
-      <ul class="nav-links">
-        <li><a href="#home">Home</a></li>
-        <li><a href="#about">About</a></li>
-        <li><a href="#interface">Interface</a></li>
-        <li><a href="#editions">Editions</a></li>
-      </ul>
-      <a href="#editions" class="nav-cta">Download</a>
-    </header>
 
-    <!-- Monumental Monochrome Hero -->
-    <section class="hero">
-      <div class="hero-title-wrap">
-        <div class="hero-title-inner">
-          <h1 class="hero-wordmark">SmartReferral</h1>
-          <p class="hero-subcaption">Elevate Clinical Precision.</p>
-        </div>
-      </div>
-
-      <div class="pedestal-stage">
-        <div class="app-monolith">
-          <img
-            src="./assets/app-showcase.png"
-            alt="SmartReferral Obsidian and White Bento Desktop Interface"
-          />
-        </div>
-        <div class="pedestal-base">
-          <a href="#about" class="scroll-pill" aria-label="Scroll to About">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="6 9 12 15 18 9"></polyline>
-            </svg>
-          </a>
-        </div>
-      </div>
-
-      <div class="hero-footer-bar">
-        <p class="hero-blurb">
-          Streamlined Pediatric &amp; Specialist Referrals: Where Clinical Accuracy Meets Effortless Execution.
-        </p>
-        <div class="hero-icons">
-          <a href="https://github.com/RhythmicDias/SmartReferral" target="_blank" rel="noopener noreferrer" title="GitHub Repository" aria-label="GitHub Repository">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"></path>
-            </svg>
-          </a>
-          <a href="#editions" title="Windows 11 / 10 Native" aria-label="Windows Edition">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-              <rect x="3" y="3" width="8" height="8"></rect>
-              <rect x="13" y="3" width="8" height="8"></rect>
-              <rect x="3" y="13" width="8" height="8"></rect>
-              <rect x="13" y="13" width="8" height="8"></rect>
-            </svg>
-          </a>
-          <a href="#editions" title="macOS Apple Silicon & Intel" aria-label="macOS Edition">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 20.94c1.5 0 2.75 1.06 4 1.06 3 0 6-8 6-12.22A4.91 4.91 0 0 0 17 5c-2.22 0-4 1.44-5 2-1-.56-2.78-2-5-2a4.9 4.9 0 0 0-5 4.78C2 14 5 22 8 22c1.25 0 2.5-1.06 4-1.06Z"></path>
-              <path d="M10 2c1 .5 2 2 2 5"></path>
-            </svg>
-          </a>
-          <a href="#capabilities" title="Zero-Cloud Local PHI Security" aria-label="Security Architecture">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-            </svg>
-          </a>
-        </div>
-      </div>
-    </section>
-
-    <!-- Editorial About, Studio Screenshot Gallery & Capabilities -->
-    <section class="editorial-section" id="about">
-      <div class="section-header">
-        <h2>About SmartReferral</h2>
-        <p>Clinical documentation in its purest state.</p>
-      </div>
-
-      <div class="editorial-split">
-        <p class="split-col left">
-          Engineered by a practicing pediatric neurologist for Neuropedia and partner centers, SmartReferral eliminates repetitive manual transcription from busy clinic hours. Patient demographics and visit metadata are extracted locally in milliseconds.
-        </p>
-        <div class="split-divider" aria-hidden="true"></div>
-        <p class="split-col right">
-          Built natively on Rust and Tauri for Windows and macOS, every medical report stays strictly on your workstation. Zero external cloud servers, OS Keychain credential encryption, and one-click rich HTML Gmail dispatch come standard.
-        </p>
-      </div>
-
-      <!-- Studio-Edited Real Application Screenshots -->
-      <div class="screenshot-trio" id="interface">
-        <figure class="screenshot-card" data-full="./assets/screen-pdf.jpg">
-          <div class="screenshot-media">
-            <img
-              src="./assets/screen-pdf.jpg"
-              alt="SmartReferral Document & PDF Typography Settings"
-              loading="lazy"
-            />
-          </div>
-          <figcaption class="screenshot-caption">
-            <span class="screenshot-tag">01 &middot; Document &amp; PDF</span>
-            <h3>Curated Typography &amp; Signature</h3>
-            <p>13 professional sans-serif &amp; serif font families with live preview, custom colors, and embedded clinician signatures.</p>
-          </figcaption>
-        </figure>
-
-        <figure class="screenshot-card" data-full="./assets/screen-gmail.jpg">
-          <div class="screenshot-media">
-            <img
-              src="./assets/screen-gmail.jpg"
-              alt="SmartReferral Gmail Integration and Recipient Presets"
-              loading="lazy"
-            />
-          </div>
-          <figcaption class="screenshot-caption">
-            <span class="screenshot-tag">02 &middot; Gmail Studio</span>
-            <h3>OS Keychain &amp; Preset Recipients</h3>
-            <p>Encrypted native Keychain credential storage, prefilled To / CC / BCC lists, and rich HTML email templates.</p>
-          </figcaption>
-        </figure>
-
-        <figure class="screenshot-card" data-full="./assets/screen-updates.jpg">
-          <div class="screenshot-media">
-            <img
-              src="./assets/screen-updates.jpg"
-              alt="SmartReferral Automatic Release Updater"
-              loading="lazy"
-            />
-          </div>
-          <figcaption class="screenshot-caption">
-            <span class="screenshot-tag">03 &middot; Maintenance</span>
-            <h3>SHA-256 Verified Auto-Updater</h3>
-            <p>Automatic startup release checks with cryptographic SHA-256 verification and one-click installer launch.</p>
-          </figcaption>
-        </figure>
-      </div>
-
-      <div class="gallery-trio" id="capabilities">
-        <article class="gallery-plate">
-          <span class="plate-index">01 &middot; Extraction</span>
-          <div class="plate-visual">
-            <span class="plate-pill">EMR PDF</span>
-            <span>&rarr;</span>
-            <span class="plate-pill">Warm-Verified Fields</span>
-          </div>
-          <div>
-            <h3 class="plate-title">Intelligent EMR Parsing</h3>
-            <p class="plate-desc">
-              Automatically populates Patient Name, MRN, DOB, Clinician, and Insurance with subtle warm tinting for instant visual verification.
-            </p>
-          </div>
-        </article>
-
-        <article class="gallery-plate">
-          <span class="plate-index">02 &middot; Synthesis</span>
-          <div class="plate-visual">
-            <span class="plate-pill">NPD</span>
-            <span class="plate-pill">CDC</span>
-            <span class="plate-pill">External + Sig</span>
-          </div>
-          <div>
-            <h3 class="plate-title">Multi-Template &amp; EMR Merge</h3>
-            <p class="plate-desc">
-              Maps clinical assessments onto official Neuropedia, CDC, or External templates using subsetted TrueType fonts and merges full EMR PDFs.
-            </p>
-          </div>
-        </article>
-
-        <article class="gallery-plate">
-          <span class="plate-index">03 &middot; Dispatch</span>
-          <div class="plate-visual">
-            <span class="plate-pill">TLS SMTP</span>
-            <span class="plate-pill">OS Keychain</span>
-          </div>
-          <div>
-            <h3 class="plate-title">Direct Rich Gmail Integration</h3>
-            <p class="plate-desc">
-              Expandable To, CC, and BCC popovers, dynamic <code>{referred_to}</code> variables, rich HTML templates, and native Windows/macOS Keychain storage.
-            </p>
-          </div>
-        </article>
-      </div>
-    </section>
-
-    <!-- Interactive Editions & Download Stage -->
-    <section class="collection-section" id="editions">
-      <div class="carousel-stage">
-        <button type="button" class="side-capsule left" id="prevSlideBtn" aria-label="Previous Edition">
-          <span class="capsule-nav-text">Left &lsaquo;</span>
-          <div class="capsule-mini-card">
-            <strong id="prevShortCode">MAC</strong>
-            <span id="prevShortSub">DMG</span>
-          </div>
-        </button>
-
-        <div class="center-edition-card" aria-live="polite">
-          <span class="edition-badge" id="editionBadge">01 &middot; Desktop Release</span>
-          <h3 class="edition-heading" id="editionHeading">Windows Edition</h3>
-          <p class="edition-copy" id="editionCopy">
-            Native x64 Windows installer (.msi &amp; .exe) powered by Rust + WebView2 with Windows Credential Manager encryption and automatic GitHub release updates.
-          </p>
-          <div class="edition-actions">
-            <a
-              href="https://github.com/RhythmicDias/SmartReferral/releases/latest"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="btn-solid-black"
-              id="primaryActionBtn"
-            >
-              Download v1.1.0
-            </a>
-            <a
-              href="https://github.com/RhythmicDias/SmartReferral"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="btn-outline-pill"
-            >
-              GitHub Source
-            </a>
-          </div>
-        </div>
-
-        <button type="button" class="side-capsule right" id="nextSlideBtn" aria-label="Next Edition">
-          <div class="capsule-mini-card">
-            <strong id="nextShortCode">MAC</strong>
-            <span id="nextShortSub">ARM64</span>
-          </div>
-          <span class="capsule-nav-text">&rsaquo; Right</span>
-        </button>
-      </div>
-
-      <div class="collection-footer">
-        <h2 class="collection-title">
-          SmartReferral<br />Editions
-        </h2>
-
-        <div class="slide-index-bar" role="tablist" aria-label="Edition Slides">
-          <button type="button" class="index-num active" data-index="0">01</button>
-          <span class="index-line" aria-hidden="true"></span>
-          <button type="button" class="index-num" data-index="1">02</button>
-          <button type="button" class="index-num" data-index="2">03</button>
-          <button type="button" class="index-num" data-index="3">04</button>
-        </div>
-      </div>
-
-      <footer class="bottom-meta">
-        <span>&copy; <span id="yearSpan"></span> Neuropedia &middot; Stephen Dias</span>
-        <div class="bottom-meta-links">
-          <a href="https://github.com/RhythmicDias/SmartReferral" target="_blank" rel="noopener noreferrer">GH</a>
-          <a href="https://github.com/RhythmicDias/SmartReferral/releases" target="_blank" rel="noopener noreferrer">WIN</a>
-          <a href="https://github.com/RhythmicDias/SmartReferral/releases" target="_blank" rel="noopener noreferrer">MAC</a>
-        </div>
-      </footer>
-    </section>
+<nav>
+  <div class="wrap">
+    <a class="brand" href="#top">SmartReferral</a>
+    <a class="l" href="#how">How it works</a>
+    <a class="l" href="#features">Features</a>
+    <a class="l" href="#privacy">Privacy</a>
+    <a class="l" href="#faq">FAQ</a>
+    <a class="btn main small" href="#download">Download</a>
   </div>
+</nav>
 
-  <!-- Full-Resolution Screenshot Lightbox -->
-  <div class="lightbox" id="lightbox" role="dialog" aria-label="Screenshot Preview">
-    <img id="lightboxImg" src="" alt="Expanded Screenshot" />
+<header class="hero" id="top">
+  <div class="wrap">
+    <div class="grid">
+      <div>
+        <h1>One click. Referral form filled.</h1>
+        <p class="lead">SmartReferral reads the patient’s EMR PDF and fills in the referral form for you: name, MRN, date of birth, clinician and insurance. Add your assessment, review, and send. Seven to ten minutes of paperwork becomes under one.</p>
+        <div class="cta">
+          <a class="btn main" href="#download">Download for Windows or Mac</a>
+          <a class="btn ghost" href="https://github.com/RhythmicDias/SmartReferral" target="_blank" rel="noopener noreferrer">View on GitHub</a>
+        </div>
+        <p class="trust">Built inside a working pediatric neurology clinic. Works offline. Patient data never leaves your computer.</p>
+      </div>
+
+      <div class="demo" aria-label="Interactive autofill demo">
+        <h3>Try the one-click autofill</h3>
+        <small>Sample data only. Autofilled fields turn amber so you can check them at a glance.</small>
+        <div class="field"><span>Patient</span><output id="f0" aria-live="polite"></output></div>
+        <div class="field"><span>MRN</span><output id="f1" aria-live="polite"></output></div>
+        <div class="field"><span>Date of birth</span><output id="f2" aria-live="polite"></output></div>
+        <div class="field"><span>Clinician</span><output id="f3" aria-live="polite"></output></div>
+        <div class="field"><span>Insurance</span><output id="f4" aria-live="polite"></output></div>
+        <button id="go" type="button">Autofill from EMR PDF</button>
+        <p class="note" id="note"></p>
+      </div>
+    </div>
   </div>
+</header>
 
-  <script>
-    document.getElementById("yearSpan").textContent = new Date().getFullYear();
+<div class="wrap">
+  <div class="shot"><img src="./assets/app-showcase.png" alt="The SmartReferral desktop app showing a referral form filled in from an EMR PDF" width="1008" height="761"></div>
+</div>
 
-    const slides = [
-      {
-        code: "WIN",
-        sub: "X64",
-        badge: "01 · Native Windows",
-        heading: "Windows 11 / 10 Edition",
-        copy: "Compact zero-scroll desktop utility (.msi & NSIS .exe) using Windows Credential Manager, ClearType TTF subsetting, and automatic release updates.",
-        cta: "Windows Releases"
-      },
-      {
-        code: "MAC",
-        sub: "DMG",
-        badge: "02 · Native macOS",
-        heading: "macOS Apple Silicon & Intel",
-        copy: "Universal macOS experience (.dmg & .app) backed by Apple Keychain Services, native Security.framework TLS, and Cocoa PDF rendering.",
-        cta: "macOS Releases"
-      },
-      {
-        code: "SEC",
-        sub: "PHI",
-        badge: "03 · Clinical Privacy",
-        heading: "Zero-Cloud PHI Architecture",
-        copy: "100% offline PDF extraction and synthesis. Strict Content Security Policy, least-privilege filesystem sandboxing, and zero external telemetry.",
-        cta: "Inspect Source"
-      },
-      {
-        code: "UPD",
-        sub: "AUTO",
-        badge: "04 · Seamless Maintenance",
-        heading: "Automatic Release Updater",
-        copy: "Checks GitHub Releases automatically on launch, verifies SHA-256 integrity over HTTPS, and downloads the matching Windows or macOS installer.",
-        cta: "Release Channel"
-      }
-    ];
+<section class="problem" id="problem">
+  <div class="wrap grid">
+    <div>
+      <h2>Stop retyping the same patient details.</h2>
+      <p>Every referral starts the same way. Open the EMR, copy the name, the MRN, the date of birth, the clinician and the insurance. Paste them into a form, attach the right PDFs, then write the email.</p>
+      <p>Do that for every referral, every day, and it adds up to hours that belong to patients. SmartReferral removes the typing.</p>
+    </div>
+    <div class="bars" role="img" aria-label="Time per referral: 7 to 10 minutes by hand, under 1 minute with SmartReferral">
+      <div class="bar old"><b><span>By hand</span><span>7 to 10 min</span></b><i><em></em></i></div>
+      <div class="bar new"><b><span>With SmartReferral</span><span>under 1 min</span></b><i><em></em></i></div>
+      <p class="cap">Time to prepare and send one referral.</p>
+    </div>
+  </div>
+</section>
 
-    let activeIdx = 0;
+<section id="how" style="padding-top:0">
+  <div class="wrap">
+    <h2>From EMR to sent in four steps</h2>
+    <div class="steps">
+      <div class="step"><h3>Drop in the EMR PDF</h3><p>SmartReferral reads it instantly, on your own computer.</p></div>
+      <div class="step"><h3>Fields fill themselves</h3><p>Name, MRN, DOB, clinician and insurance appear in one click, tinted amber for a quick check.</p></div>
+      <div class="step"><h3>Add your assessment</h3><p>Type it onto the Neuropedia, CDC or External template. The full EMR PDF is merged in for you.</p></div>
+      <div class="step"><h3>Send</h3><p>Pick a saved recipient and send a formatted Gmail with the referral attached.</p></div>
+    </div>
+  </div>
+</section>
 
-    function renderSlide(idx) {
-      activeIdx = (idx + slides.length) % slides.length;
-      const current = slides[activeIdx];
-      const prev = slides[(activeIdx - 1 + slides.length) % slides.length];
-      const next = slides[(activeIdx + 1) % slides.length];
+<section id="features" style="padding-top:0">
+  <div class="wrap">
+    <h2>Everything a referral needs, in one place</h2>
+    <div class="bento">
+      <div class="tile a">
+        <h3>One-click autofill</h3>
+        <p>Patient and visit details come straight from the EMR PDF, so nothing is retyped and nothing is mistyped.</p>
+      </div>
+      <div class="tile b">
+        <h3>Highlighted for review</h3>
+        <p>Every autofilled field is tinted, so nothing goes out unchecked.</p>
+      </div>
+      <div class="tile c">
+        <h3>Official templates</h3>
+        <p>Neuropedia, CDC and External referral formats, ready to use.</p>
+      </div>
+      <div class="tile d">
+        <h3>Automatic EMR merge</h3>
+        <p>The complete EMR PDF is combined with the referral into one document.</p>
+      </div>
+      <div class="tile e">
+        <h3>Self-updating</h3>
+        <p>New versions are checked at startup and verified before they install.</p>
+      </div>
+      <div class="tile f">
+        <h3>Gmail built in</h3>
+        <p>Saved To, CC and BCC lists, and email templates that insert the specialist’s name automatically.</p>
+        <img src="./assets/screen-gmail.jpg" alt="SmartReferral Gmail settings with saved recipient lists" width="1100" height="840" loading="lazy">
+      </div>
+      <div class="tile g">
+        <h3>Your look, your signature</h3>
+        <p>Choose from 13 fonts, set your colors, and add the clinician’s signature and clinical stamp to every referral.</p>
+        <img src="./assets/screen-pdf.jpg" alt="SmartReferral document and PDF typography settings" width="1100" height="840" loading="lazy">
+      </div>
+    </div>
+  </div>
+</section>
 
-      document.getElementById("editionBadge").textContent = current.badge;
-      document.getElementById("editionHeading").textContent = current.heading;
-      document.getElementById("editionCopy").textContent = current.copy;
-      document.getElementById("primaryActionBtn").textContent = current.cta;
+<section class="privacy" id="privacy">
+  <div class="wrap">
+    <h2>Patient data stays on your computer</h2>
+    <p class="lead" style="margin-top:18px">SmartReferral runs entirely on your own workstation. There is no cloud service in the middle.</p>
+    <ul>
+      <li><h3>No uploads</h3><p>Reports are created and stored locally. No external servers ever see them.</p></li>
+      <li><h3>Secure sign-in</h3><p>Your Gmail credentials live in the Windows or macOS keychain, never in a plain file.</p></li>
+      <li><h3>Verified updates</h3><p>Every update is cryptographically checked, so you only run authentic releases.</p></li>
+    </ul>
+  </div>
+</section>
 
-      document.getElementById("prevShortCode").textContent = prev.code;
-      document.getElementById("prevShortSub").textContent = prev.sub;
-      document.getElementById("nextShortCode").textContent = next.code;
-      document.getElementById("nextShortSub").textContent = next.sub;
+<section class="who">
+  <div class="wrap">
+    <h2>Built for the people who do the paperwork</h2>
+    <div class="cols">
+      <div><h3>Clinicians</h3><p>Get your time back for patients.</p></div>
+      <div><h3>Secretaries and assistants</h3><p>Prepare a day of referrals without a day of typing.</p></div>
+      <div><h3>Clinics and partner centers</h3><p>Send consistent, accurate referrals every time.</p></div>
+    </div>
+  </div>
+</section>
 
-      document.querySelectorAll(".index-num").forEach((btn, i) => {
-        btn.classList.toggle("active", i === activeIdx);
+<section id="download" style="padding-top:0">
+  <div class="wrap">
+    <h2>Get SmartReferral</h2>
+    <div class="dl">
+      <div class="tile">
+        <h3>Windows 10 and 11</h3>
+        <p>Installer in .exe and .msi formats, with automatic updates.</p>
+        <div class="dl-actions">
+          <a id="dl-win-exe" class="btn main" href="https://github.com/RhythmicDias/SmartReferral/releases/download/v1.1.0/SmartReferral_1.1.0_x64-setup.exe">Download v1.1.0 (.exe)</a>
+          <a id="dl-win-msi" class="btn ghost" href="https://github.com/RhythmicDias/SmartReferral/releases/download/v1.1.0/SmartReferral_1.1.0_x64_en-US.msi">.msi installer</a>
+        </div>
+      </div>
+      <div class="tile">
+        <h3>macOS</h3>
+        <p>.dmg for Apple Silicon and Intel Macs, with automatic updates.</p>
+        <div class="dl-actions">
+          <a id="dl-mac-arm" class="btn main" href="https://github.com/RhythmicDias/SmartReferral/releases/download/v1.1.0/SmartReferral_1.1.0_aarch64.dmg">Download v1.1.0 (Apple Silicon)</a>
+          <a id="dl-mac-intel" class="btn ghost" href="https://github.com/RhythmicDias/SmartReferral/releases/download/v1.1.0/SmartReferral_1.1.0_x64.dmg">Intel Mac (.dmg)</a>
+        </div>
+      </div>
+    </div>
+    <p class="dl-sub">View release notes and SHA-256 checksums on <a href="https://github.com/RhythmicDias/SmartReferral/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a>.</p>
+  </div>
+</section>
+
+<section id="faq" style="padding-top:0">
+  <div class="wrap">
+    <h2>Questions</h2>
+    <div style="margin-top:32px">
+      <details><summary>Does patient data leave my computer?</summary><p>No. Everything is processed locally.</p></details>
+      <details><summary>Do I still review the form?</summary><p>Yes. Autofilled fields are highlighted so you can check them before sending.</p></details>
+      <details><summary>Can I review the forms before sending?</summary><p>Yes. By default, generated PDF forms are saved in your Downloads folder for review.</p></details>
+      <details><summary>Do I need internet?</summary><p>Only for sending email and checking for updates.</p></details>
+      <details><summary>How much time does it take?</summary><p>Less than 1 minute, compared with 7 to 10 minutes doing it manually.</p></details>
+      <details><summary>Does it use AI?</summary><p>No. SmartReferral doesn’t use AI, and everything is processed locally on your computer.</p></details>
+      <details><summary>In the email settings, do I have to enter my password?</summary><p>No. You use a <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener noreferrer">Google App Password</a>, which is different from your login password. Setup takes just 3 clicks.</p></details>
+      <details><summary>Can I attach my clinical stamp to the form?</summary><p>Yes. The option is available in the settings.</p></details>
+      <details><summary>Do the email IDs appear automatically?</summary><p>No, you have to configure them. SmartReferral uses SMTP to send emails only.</p></details>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span>© <span id="yr">2026</span> Neuropedia · Developed by <a href="https://github.com/RhythmicDias" target="_blank" rel="noopener noreferrer">Stephen Dias</a></span>
+    <span class="links">
+      <a href="https://github.com/RhythmicDias/SmartReferral" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <a href="https://github.com/RhythmicDias/SmartReferral/releases/latest" target="_blank" rel="noopener noreferrer">Releases</a>
+      <a id="ft-win" href="https://github.com/RhythmicDias/SmartReferral/releases/download/v1.1.0/SmartReferral_1.1.0_x64-setup.exe">Windows</a>
+      <a id="ft-mac" href="https://github.com/RhythmicDias/SmartReferral/releases/download/v1.1.0/SmartReferral_1.1.0_aarch64.dmg">macOS</a>
+    </span>
+  </div>
+</footer>
+
+<script>
+(function(){
+  document.getElementById("yr").textContent=new Date().getFullYear();
+
+  var data=["Sample Patient","NPD-004217","14 Mar 2018","Dr. A. Sample","Sample Health Plan"];
+  var go=document.getElementById("go"),note=document.getElementById("note");
+  var out=data.map(function(_,i){return document.getElementById("f"+i)});
+  var done=false;
+  function reset(){out.forEach(function(o){o.textContent="";o.className=""});done=false;go.textContent="Autofill from EMR PDF";note.textContent=""}
+  go.addEventListener("click",function(){
+    if(done){reset();return}
+    go.disabled=true;
+    out.forEach(function(o,i){
+      setTimeout(function(){
+        o.textContent=data[i];o.className="on";
+        if(i===out.length-1){go.disabled=false;done=true;go.textContent="Reset demo";note.textContent="Five fields filled in one click."}
+      },120*i+60);
+    });
+  });
+
+  // Automatically point download buttons to the latest published GitHub Release assets
+  fetch("https://api.github.com/repos/RhythmicDias/SmartReferral/releases/latest")
+    .then(function(r){return r.ok?r.json():null})
+    .then(function(rel){
+      if(!rel||!Array.isArray(rel.assets))return;
+      var tag=rel.tag_name||"v1.1.0";
+      rel.assets.forEach(function(a){
+        var n=(a.name||"").toLowerCase(),u=a.browser_download_url;
+        if(!u)return;
+        if(n.endsWith("-setup.exe")||n.endsWith(".exe")){
+          var exe=document.getElementById("dl-win-exe"),fw=document.getElementById("ft-win");
+          if(exe){exe.href=u;exe.textContent="Download "+tag+" (.exe)"}
+          if(fw)fw.href=u;
+        }else if(n.endsWith(".msi")){
+          var msi=document.getElementById("dl-win-msi");
+          if(msi)msi.href=u;
+        }else if(n.endsWith(".dmg")&&(n.indexOf("aarch64")>-1||n.indexOf("arm64")>-1)){
+          var arm=document.getElementById("dl-mac-arm"),fm=document.getElementById("ft-mac");
+          if(arm){arm.href=u;arm.textContent="Download "+tag+" (Apple Silicon)"}
+          if(fm)fm.href=u;
+        }else if(n.endsWith(".dmg")&&(n.indexOf("x64")>-1||n.indexOf("x86_64")>-1)){
+          var intel=document.getElementById("dl-mac-intel");
+          if(intel)intel.href=u;
+        }
       });
-    }
-
-    document.getElementById("prevSlideBtn").addEventListener("click", () => renderSlide(activeIdx - 1));
-    document.getElementById("nextSlideBtn").addEventListener("click", () => renderSlide(activeIdx + 1));
-    document.querySelectorAll(".index-num").forEach((btn) => {
-      btn.addEventListener("click", () => renderSlide(Number(btn.dataset.index)));
-    });
-
-    // Screenshot Lightbox
-    const lightbox = document.getElementById("lightbox");
-    const lightboxImg = document.getElementById("lightboxImg");
-    document.querySelectorAll(".screenshot-card").forEach((card) => {
-      card.addEventListener("click", () => {
-        lightboxImg.src = card.dataset.full;
-        lightbox.classList.add("open");
-      });
-    });
-    lightbox.addEventListener("click", () => lightbox.classList.remove("open"));
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") lightbox.classList.remove("open");
-    });
-
-    renderSlide(0);
-  </script>
+    })
+    .catch(function(){});
+})();
+</script>
 </body>
 </html>
